@@ -1980,7 +1980,10 @@ impl Engine {
         };
         self.snap.avatar = Some(summary);
         self.dirty = true;
+        // Messages queued behind the rate limit while everything was being sent may be for
+        // parameters this avatar lacks: drop them, then offer the current values afresh.
         for s in self.senders.iter_mut().filter(|s| s.vrchat) {
+            s.clear_pending();
             s.invalidate();
         }
         self.disconnect_sent = false;

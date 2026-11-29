@@ -1027,6 +1027,9 @@ async fn avatar_filter_sends_only_the_avatars_parameters_and_triggers() {
         value: 100,
         ..Default::default()
     }];
+    // A tight rate limit guarantees a backlog while everything is being sent (before the avatar
+    // is read and right after it changes), so leftovers from that queue are caught below.
+    cfg.osc.max_rate = 5;
     let h = vrchat_engine(cfg, steady(600, 120, 500.0, 50), l.port, vrc.addr);
 
     assert!(
@@ -1096,12 +1099,23 @@ async fn avatar_filter_sends_only_the_avatars_parameters_and_triggers() {
         ))
         .await
     );
+    // Nothing the new avatar lacks may arrive once it is read, including messages that were
+    // queued behind the rate limit while everything was being sent after the change.
+    tokio::time::sleep(Duration::from_millis(50)).await;
     let from = l.len();
     tokio::time::sleep(Duration::from_millis(1300)).await;
     let sent: std::collections::BTreeSet<String> =
         l.all()[from..].iter().map(|(_, a, _)| a.clone()).collect();
+    let allowed = [
+        format!("{KT}HR"),
+        format!("{KT}Normalized"),
+        format!("{KT}Connected"),
+    ];
     assert!(sent.contains(&format!("{KT}Normalized")), "{sent:?}");
-    assert!(!sent.contains("/avatar/parameters/Blush"), "{sent:?}");
+    assert!(
+        sent.iter().all(|a| allowed.contains(a)),
+        "unexpected after the read: {sent:?}"
+    );
     h.shutdown().await;
 }
 

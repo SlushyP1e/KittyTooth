@@ -148,6 +148,11 @@ impl TargetSender {
         self.last.clear();
     }
 
+    /// Drops everything still queued (e.g. parameters queued before the avatar filter applied).
+    pub fn clear_pending(&mut self) {
+        self.pending.clear();
+    }
+
     pub fn pending_len(&self) -> usize {
         self.pending.len()
     }
