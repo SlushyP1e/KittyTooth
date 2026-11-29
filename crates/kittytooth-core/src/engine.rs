@@ -2211,7 +2211,6 @@ fn nonblocking_udp(addr: SocketAddr) -> Option<UdpSocket> {
     Some(s)
 }
 
-/// Test sweep: 60 → 180 → 60 bpm over [`SWEEP_LEN`].
 /// Stale timeout learned from recent gaps between readings: `base` for fast senders, else 1.5x
 /// the longest recent gap, capped at [`MAX_LEARNED_GAP`]. Needs 3 gaps before it adapts.
 pub fn learned_stale(gaps: &VecDeque<Duration>, base: Duration) -> Duration {
@@ -2222,6 +2221,7 @@ pub fn learned_stale(gaps: &VecDeque<Duration>, base: Duration) -> Duration {
     base.max(longest.mul_f64(1.5)).min(MAX_LEARNED_GAP)
 }
 
+/// Test sweep: 60 → 180 → 60 bpm over [`SWEEP_LEN`].
 pub fn sweep_bpm(elapsed: Duration) -> f32 {
     let x = (elapsed.as_secs_f32() / SWEEP_LEN.as_secs_f32()).clamp(0.0, 1.0);
     let tri = 1.0 - (2.0 * x - 1.0).abs();
