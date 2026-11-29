@@ -49,6 +49,11 @@ has its own richer parameter set, a VRChat chatbox mode, a beat-synced heart, an
 * **Real heartbeats**: beat events follow the sensor's RR intervals (or BPM if it has none).
 * **OSC presets**: KittyTooth, HRtoVRChat compatible, VRCOSC compatible, or fully custom.
   Multiple targets, OSCQuery discovery of VRChat, keepalive, strict 20 msg/s cap per target.
+* **Avatar-aware**: reads your current avatar's parameters from VRChat over OSCQuery and only
+  sends the ones it has. The OSC page shows every parameter live, whether your avatar has it
+  (and with the right type), and the current zone, which makes avatar setup easy to check.
+* **Triggers**: Bools that switch on above a BPM or zone, so your avatar can blush, sweat or
+  steam when your heart rate climbs.
 * **VRChat chatbox** with a template (`{hr} bpm {heart}`), 2 s minimum interval, silent mode.
 * **Heart rate alerts** (Settings → Alerts): high and low limits, a wait so one spike doesn't set
   them off, and reminders while it lasts. Shows a desktop notification, a chime (rising = high,
@@ -185,6 +190,8 @@ and drive the animation locally rather than relying on the 100 ms `BeatPulse`.
 * Default target: VRChat on `127.0.0.1:9000`. Change the host and port (or add more targets)
   on the **OSC** page; with *Use VRChat's port from OSCQuery* on, KittyTooth follows VRChat's
   port automatically.
+* Only parameters your current avatar has are sent to VRChat, once KittyTooth has read the
+  avatar over OSCQuery (until then, or if it can't, everything is sent).
 * A value is sent when it changes, plus a 1 s keepalive so VRChat picks it up after an avatar
   change or a late OSC enable. Never more than 20 messages per second per target; beats go
   first when the budget is tight.
@@ -193,6 +200,22 @@ and drive the animation locally rather than relying on the 100 ms `BeatPulse`.
   keep their last value, or are zeroed if you pick *When the sensor disconnects → Send 0* on
   the OSC page. Nothing else is sent until readings return.
 * Quitting KittyTooth sends `Connected = false` before it closes.
+
+### Triggers (blush, sweat, steam)
+
+On the **OSC** page under **Triggers**, press **Add trigger**, name it (for example
+`KittyTooth/Blush`) and pick *on at 120 bpm* or *on at zone 4*. Add a **Bool** with the same
+name to your avatar's Expression Parameters and use it in your animator. It turns on at the
+threshold, off again 3 bpm below it, and always off when there's no reading. **Send test sweep**
+runs from 60 to 180 bpm, so you can watch each trigger switch on your avatar.
+
+### Checking your avatar
+
+With VRChat running and OSC on, the **OSC** page's **Avatar** section lists every parameter
+KittyTooth sends with its live value: *on avatar*, *skipped* (your avatar doesn't have it, so it
+isn't sent), or *avatar: float* when your avatar declares a different type than KittyTooth sends
+(fix the type in your Expression Parameters). *All parameters on this avatar* shows everything
+VRChat reports. Turn off *Only send what the avatar has* to always send everything.
 
 ### HRtoVRChat preset (existing HRtoVRChat avatars / prefab)
 
@@ -276,6 +299,9 @@ port right next to the PC can suffer interference: try a USB 2 port or an extens
 * If you changed VRChat's OSC port (`--osc=` launch option), either keep *Use VRChat's port from
   OSCQuery* on or enter the port manually.
 * Running another heart rate app at the same time can overwrite the same parameters.
+* The **Avatar** section on the OSC page shows which parameters your avatar has. If one you
+  expect says *skipped*, its name doesn't match exactly (names are case sensitive); *avatar:
+  float* or similar means the type in your Expression Parameters is different.
 
 **Windows Firewall / antivirus.**
 KittyTooth only sends UDP to `127.0.0.1:9000` by default and its OSCQuery and overlay servers
