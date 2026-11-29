@@ -156,19 +156,39 @@ Full address/type/range tables are in [docs/PARAMETERS.md](docs/PARAMETERS.md).
 Add these to your avatar's *Expression Parameters* (only the ones you use; mark them *not
 synced* if only you need them, *synced* if others should see them):
 
-| Parameter | Type | Use it for |
-|---|---|---|
-| `KittyTooth/HR` | Int | Number displays (or use `Ones`/`Tens`/`Hundreds` Ints for digit textures) |
-| `KittyTooth/Normalized` | Float | Blend trees, gauges, color ramps (0 at 40 bpm, 1 at 200 bpm by default) |
-| `KittyTooth/BeatPulse` | Bool | Trigger a "thump" animation on each beat |
-| `KittyTooth/Beat` | Bool | Toggles every beat; cheaper to sync than `BeatPulse` |
-| `KittyTooth/Connected` | Bool | Hide the display when no sensor is connected |
-| `KittyTooth/Zone` | Int | Change colors by training zone (0-5) |
-| `KittyTooth/Alert` | Int | Flash, tint or show an icon on a heart rate alert (0 none, 1 high, 2 low), so you see it in VR |
-| `KittyTooth/HRV`, `Percent`, `Battery` | Float | Extras |
+| Parameter | Type | Range | Use it for |
+|---|---|---|---|
+| `KittyTooth/HR` | Int | 0-250 | Number displays |
+| `KittyTooth/Ones`, `Tens`, `Hundreds` | Int | 0-9 | Digit textures (`Hundreds` is 0-2) |
+| `KittyTooth/Normalized` | Float | 0-1 | Blend trees, gauges, color ramps (0 at 40 bpm, 1 at 200 bpm by default) |
+| `KittyTooth/Percent` | Float | 0-1 | Fraction of your max heart rate |
+| `KittyTooth/BeatPulse` | Bool | | `true` for 100 ms on each beat: trigger a "thump" animation |
+| `KittyTooth/Beat` | Bool | | Toggles every beat; cheaper to sync than `BeatPulse` |
+| `KittyTooth/Connected` | Bool | | Hide the display when there is no live reading |
+| `KittyTooth/Zone` | Int | 0-5 | Change colors by training zone |
+| `KittyTooth/Alert` | Int | 0-2 | Flash, tint or show an icon on a heart rate alert (0 none, 1 high, 2 low), so you see it in VR |
+| `KittyTooth/HRV` | Float | 0-1 | RMSSD, 0-200 ms mapped to 0-1 (0 when the sensor sends no beat intervals) |
+| `KittyTooth/Battery` | Float | 0-1 | Sensor battery, only sent when the sensor reports it |
+
+All parameters live under `/avatar/parameters/`. Every type and range is the same in every
+heart rate source.
 
 Tip: VRChat syncs at roughly 5-10 updates/s, so for remote players prefer the `Beat` toggle
 and drive the animation locally rather than relying on the 100 ms `BeatPulse`.
+
+### What gets sent, and when
+
+* Default target: VRChat on `127.0.0.1:9000`. Change the host and port (or add more targets)
+  on the **OSC** page; with *Use VRChat's port from OSCQuery* on, KittyTooth follows VRChat's
+  port automatically.
+* A value is sent when it changes, plus a 1 s keepalive so VRChat picks it up after an avatar
+  change or a late OSC enable. Never more than 20 messages per second per target; beats go
+  first when the budget is tight.
+* **When the sensor disconnects** (link lost, strap off, or no valid reading for the stale
+  timeout, 5 s by default) the connection flags are sent as `false` once. The other values
+  keep their last value, or are zeroed if you pick *When the sensor disconnects → Send 0* on
+  the OSC page. Nothing else is sent until readings return.
+* Quitting KittyTooth sends `Connected = false` before it closes.
 
 ### HRtoVRChat preset (existing HRtoVRChat avatars / prefab)
 
@@ -283,6 +303,7 @@ you quit; sessions under 30 seconds aren't kept. Turn off *Save sessions* on the
 stop recording, and delete any session there. *Export CSV* writes a copy only where you choose,
 with the columns `timestamp` (UTC), `elapsed_s`, `bpm`, `raw`, `rr_ms`, `zone` and `alert`.
 KittyTooth is not a medical device, so treat the numbers as a helpful record, not a diagnosis.
+
 **How do I see my heart rate or alerts inside my headset?**
 Turn on *Settings → SteamVR* (PC VR through SteamVR only). If the status says *SteamVR not found*,
 SteamVR isn't installed; *SteamVR not running* means start it and KittyTooth connects by itself.
@@ -304,6 +325,7 @@ npm run dev                # UI only, in the browser with the simulated sensor
 cargo test --workspace     # Rust unit + integration tests (mock sensor → UDP listener)
 npm run check && npm run lint && npm test && npm run e2e
 npm run screenshots        # regenerate README screenshots
+npm run tauri build        # release build (installer on Windows, AppImage on Linux)
 ```
 
 Linux needs `libwebkit2gtk-4.1-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev`.

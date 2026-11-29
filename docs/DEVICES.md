@@ -8,8 +8,8 @@ Level (0x2A19)** and **Body Sensor Location (0x2A38)** when present.
 > (every 0x2A37 flag combination, scripted sensors with RR intervals, contact loss, dropouts,
 > link loss). KittyTooth was built on a machine without Bluetooth hardware, so the notes below
 > are based on the published behaviour of each device family and the GATT specification; the
-> per-device behaviour still needs confirmation on real hardware (see the README's "Needs real
-> hardware testing" list). Reports are welcome via *Settings → Copy diagnostics*.
+> per-device behaviour still needs confirmation on real hardware (see "Needs real hardware on
+> Windows" in [CHECKLIST.md](../CHECKLIST.md)). Reports are welcome via *Settings → Copy diagnostics*.
 
 ## General rules
 
