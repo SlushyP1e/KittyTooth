@@ -37,8 +37,17 @@
   onMount(() => {
     void app.run((a) => a.startScan());
     const t = setInterval(() => (now = Date.now()), 1000);
-    // Nobody can see the list from the tray or taskbar, so stop the radio until they can.
-    const onVisibility = () => void app.run((a) => (document.hidden ? a.stopScan() : a.startScan()));
+    // Nobody can see the list from the tray or taskbar, so stop the radio until they can, and
+    // resume only if it was scanning (a scan the user stopped stays stopped).
+    let resume = false;
+    const onVisibility = () => {
+      if (document.hidden) {
+        resume = app.snapshot.scanning;
+        void app.run((a) => a.stopScan());
+      } else if (resume) {
+        void app.run((a) => a.startScan());
+      }
+    };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);

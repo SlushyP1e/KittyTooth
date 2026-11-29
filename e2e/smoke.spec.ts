@@ -117,6 +117,30 @@ test("devices screen scans, lists and connects", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a scan the user stopped stays stopped after the window is hidden and shown", async ({ page }) => {
+  await page.goto("/#/devices");
+  const setHidden = (hidden: boolean) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  const scan = page.getByRole("button", { name: "Scan", exact: true });
+  const stop = page.getByRole("button", { name: "Stop scan" });
+  // Scanning when hidden: stops, then resumes when shown again.
+  await expect(stop).toBeVisible();
+  await setHidden(true);
+  await expect(scan).toBeVisible();
+  await setHidden(false);
+  await expect(stop).toBeVisible();
+  // Stopped by the user: stays stopped.
+  await stop.click();
+  await expect(scan).toBeVisible();
+  await setHidden(true);
+  await setHidden(false);
+  await page.waitForTimeout(500);
+  await expect(scan).toBeVisible();
+});
+
 test("OSC screen: targets, validation, test sweep and live log", async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto("/#/osc");
