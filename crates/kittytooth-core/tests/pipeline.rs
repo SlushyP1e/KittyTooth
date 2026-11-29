@@ -403,6 +403,42 @@ async fn disconnect_sends_connected_false_once_and_holds() {
     h.shutdown().await;
 }
 
+/// Disconnect means "stop": no reconnect attempts until the user connects again, and Forget
+/// drops the remembered sensor so it isn't auto-connected on the next launch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_disconnect_stops_retrying_until_connect_and_forget_clears_device() {
+    let l = Listener::new().await;
+    let (h, backend) = start(
+        base_config(vec![target("t", l.port, Preset::KittyTooth)]),
+        steady(400, 70, 857.0, 50),
+    );
+    let connected = |v: bool| move |l: &Listener| l.last(&format!("{KT}Connected")) == Some(OscType::Bool(v));
+    assert!(l.wait_for(Duration::from_secs(5), connected(true)).await);
+    h.disconnect().await.unwrap();
+    assert!(l.wait_for(Duration::from_secs(2), connected(false)).await);
+    let calls = backend.connect_calls();
+    tokio::time::sleep(Duration::from_millis(3500)).await; // longer than the first backoff steps
+    assert_eq!(backend.connect_calls(), calls, "no reconnects after Disconnect");
+    assert_eq!(h.snapshot().state, ConnState::Idle);
+
+    h.connect("test:1", "Test Strap").await.unwrap();
+    assert!(l.wait_for(Duration::from_secs(5), connected(true)).await);
+    assert_eq!(backend.connect_calls(), calls + 1);
+
+    assert!(h.config().device.last_device.is_some());
+    h.forget().await.unwrap();
+    assert!(l.wait_for(Duration::from_secs(2), connected(false)).await);
+    let gone = async {
+        while h.config().device.last_device.is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(2), gone)
+        .await
+        .expect("Forget clears the remembered device");
+    h.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disconnect_send_zero_mode() {
     let l = Listener::new().await;
