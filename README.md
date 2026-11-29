@@ -217,6 +217,8 @@ isn't sent), or *avatar: float* when your avatar declares a different type than 
 (fix the type in your Expression Parameters). *All parameters on this avatar* shows everything
 VRChat reports. Turn off *Only send what the avatar has* to always send everything.
 
+![OSC page: avatar preview](docs/screenshots/osc-avatar.png)
+
 ### HRtoVRChat preset (existing HRtoVRChat avatars / prefab)
 
 Select **HRtoVRChat compatible**. KittyTooth sends `HR`, `onesHR`, `tensHR`, `hundredsHR`,
