@@ -44,6 +44,25 @@ describe("AppStore", () => {
     store.destroy();
   });
 
+  it("a pending settings save never undoes a connect made meanwhile", async () => {
+    vi.useFakeTimers();
+    mock = createMockBackend({ scenario: "idle" });
+    const spy = vi.spyOn(mock, "setConfig");
+    const store = new AppStore();
+    await store.init(mock);
+    expect(store.config.device.last_device).toBeNull();
+    store.updateConfig((c) => (c.device.show_all_devices = true));
+    await store.run((a) => a.connect("demo:watch", "KittyTooth Demo Watch"));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const sent = spy.mock.calls[0][0];
+    expect(sent.device.show_all_devices).toBe(true);
+    expect(sent.device.last_device?.id).toBe("demo:watch");
+    expect(sent.source.active).toBe("demo");
+    expect(store.config.device.last_device?.id).toBe("demo:watch");
+    store.destroy();
+  });
+
   it("uses sanitized config returned by the backend", async () => {
     mock = createMockBackend({ scenario: "idle" });
     const store = new AppStore();
