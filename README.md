@@ -24,6 +24,10 @@ has its own richer parameter set, a VRChat chatbox mode, a beat-synced heart, an
 <td><img src="docs/screenshots/source-pulsoid.png" alt="Source page with Pulsoid and a backup"></td>
 <td><img src="docs/screenshots/osc-log.png" alt="OSC live log"></td>
 </tr>
+<tr>
+<td><img src="docs/screenshots/history.png" alt="History page"></td>
+<td><img src="docs/screenshots/history-session.png" alt="A saved session with graphs, zones and alerts"></td>
+</tr>
 </table>
 
 <sub>Screenshots are generated automatically by Playwright against the built-in demo sensor
