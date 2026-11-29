@@ -60,6 +60,8 @@ pub fn run() {
             commands::reset_session,
             commands::get_history,
             commands::get_osc_log,
+            commands::get_osc_preview,
+            commands::refresh_avatar,
             commands::list_sessions,
             commands::get_session,
             commands::delete_session,

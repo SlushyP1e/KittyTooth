@@ -296,6 +296,13 @@ impl ZoneConfig {
         self.thresholds.iter().filter(|&&t| pct >= t as f64).count() as u8
     }
 
+    /// Lowest BPM that counts as `zone` or above (exactly where [`Self::zone`] changes).
+    pub fn zone_floor(&self, zone: u8) -> u16 {
+        (0..=crate::processing::MAX_VALID_BPM)
+            .find(|&b| self.zone(b) >= zone)
+            .unwrap_or(crate::processing::MAX_VALID_BPM)
+    }
+
     /// Sorts and clamps thresholds into a valid ascending set.
     pub fn sanitize(&mut self) {
         for t in &mut self.thresholds {

@@ -114,6 +114,8 @@ pub struct Outgoing {
 pub struct TargetSender {
     pub target: OscTarget,
     pub dest: Option<SocketAddr>,
+    /// Sending to the VRChat found via OSCQuery (so the avatar filter applies).
+    pub vrchat: bool,
     last: HashMap<String, (OscValue, Instant)>,
     pending: Vec<Pending>,
     limiter: RateLimiter,
@@ -127,6 +129,7 @@ impl TargetSender {
         Self {
             target,
             dest,
+            vrchat: false,
             last: HashMap::new(),
             pending: Vec::new(),
             limiter: RateLimiter::new(max_rate),
@@ -162,7 +165,7 @@ impl TargetSender {
             }
             let prio = match (m.role, changed) {
                 (Role::Beat, _) => 0,
-                (Role::Connection, true) => 1,
+                (Role::Connection | Role::Trigger, true) => 1,
                 (Role::Value, true) => 2,
                 _ => 3, // keepalive refresh
             };

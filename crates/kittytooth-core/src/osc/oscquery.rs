@@ -7,7 +7,11 @@
 //! * Discovery: browse `_oscjson._tcp` for `VRChat-Client-*` services, fetch their
 //!   `HOST_INFO`, and report `OSC_IP`/`OSC_PORT`. Targets with `use_oscquery` then send to
 //!   that port; otherwise (or if nothing is found) the manual port is used.
+//! * Avatar parameters: VRChat's own OSCQuery tree lists the current avatar's parameters
+//!   under `/avatar/parameters` (with their OSC types) and the avatar id at `/avatar/change`.
+//!   [`fetch_avatar`] reads it so the engine can send only what the avatar actually has.
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
@@ -18,6 +22,7 @@ use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::config::ValueKind;
 use crate::error::{KtError, KtResult};
 use crate::http;
 
@@ -32,6 +37,74 @@ pub struct VrchatEndpoint {
     pub port: u16,
     /// Reachable on this machine via loopback.
     pub local: bool,
+    /// VRChat's OSCQuery HTTP server (where the avatar's parameter tree is read).
+    pub query: SocketAddr,
+}
+
+/// The current VRChat avatar as its OSCQuery tree describes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AvatarInfo {
+    /// `avtr_...` id, when VRChat reports it.
+    pub id: Option<String>,
+    /// Every parameter address (`/avatar/parameters/...`) with its OSC type.
+    pub params: BTreeMap<String, ValueKind>,
+}
+
+/// Maps an OSC type tag from an OSCQuery tree to a value kind. VRChat uses `i`, `f` and `T`
+/// (bool); `F` is accepted too. Anything else (strings, blobs) is not an avatar parameter.
+fn kind_of(tag: &str) -> Option<ValueKind> {
+    match tag {
+        "i" => Some(ValueKind::Int),
+        "f" => Some(ValueKind::Float),
+        "T" | "F" => Some(ValueKind::Bool),
+        _ => None,
+    }
+}
+
+fn collect_params(node: &Value, prefix: &str, out: &mut BTreeMap<String, ValueKind>) {
+    let Some(contents) = node.get("CONTENTS").and_then(Value::as_object) else {
+        return;
+    };
+    for (name, child) in contents {
+        // Prefer the server's FULL_PATH; fall back to joining names for servers that omit it.
+        let path = child
+            .get("FULL_PATH")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{prefix}/{name}"));
+        if let Some(kind) = child.get("TYPE").and_then(Value::as_str).and_then(kind_of) {
+            out.insert(path.clone(), kind);
+        }
+        collect_params(child, &path, out);
+    }
+}
+
+/// Parses VRChat's `/avatar` OSCQuery node.
+pub fn parse_avatar(body: &[u8]) -> KtResult<AvatarInfo> {
+    let v: Value = serde_json::from_slice(body).map_err(|e| KtError::Parse(format!("avatar tree: {e}")))?;
+    let contents = v.get("CONTENTS");
+    let id = contents
+        .and_then(|c| c.get("change"))
+        .and_then(|c| c.get("VALUE"))
+        .and_then(|v| v.get(0))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut params = BTreeMap::new();
+    if let Some(p) = contents.and_then(|c| c.get("parameters")) {
+        collect_params(p, "/avatar/parameters", &mut params);
+    }
+    params.retain(|addr, _| addr.starts_with(crate::osc::AVATAR_PREFIX));
+    Ok(AvatarInfo { id, params })
+}
+
+/// Reads the current avatar's parameters from VRChat's OSCQuery server.
+pub async fn fetch_avatar(query: SocketAddr) -> KtResult<AvatarInfo> {
+    let (status, body) = http::get(query, "/avatar", Duration::from_secs(3)).await?;
+    if status != 200 {
+        return Err(KtError::Io(format!("VRChat OSCQuery answered {status}")));
+    }
+    parse_avatar(&body)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +254,7 @@ pub async fn resolve_vrchat(service: &str, addrs: &[IpAddr], http_port: u16) -> 
                     ip: if local { osc_ip } else { ip },
                     port,
                     local,
+                    query: addr,
                 });
             }
         }
@@ -339,6 +413,81 @@ mod tests {
         assert_eq!(ev, Some(OscQueryEvent::AvatarChanged));
     }
 
+    /// Shape of VRChat's `/avatar` node: nested folders for names with slashes, `T` for bools,
+    /// read-only built-ins alongside the avatar's own parameters.
+    const VRCHAT_AVATAR_TREE: &str = r#"{
+        "FULL_PATH": "/avatar", "ACCESS": 0,
+        "CONTENTS": {
+            "change": { "FULL_PATH": "/avatar/change", "ACCESS": 3, "TYPE": "s", "VALUE": ["avtr_1234"] },
+            "parameters": {
+                "FULL_PATH": "/avatar/parameters", "ACCESS": 0,
+                "CONTENTS": {
+                    "VRMode": { "FULL_PATH": "/avatar/parameters/VRMode", "ACCESS": 1, "TYPE": "i", "VALUE": [1] },
+                    "AFK": { "FULL_PATH": "/avatar/parameters/AFK", "ACCESS": 1, "TYPE": "T", "VALUE": [false] },
+                    "KittyTooth": {
+                        "FULL_PATH": "/avatar/parameters/KittyTooth", "ACCESS": 0,
+                        "CONTENTS": {
+                            "HR": { "FULL_PATH": "/avatar/parameters/KittyTooth/HR", "ACCESS": 3, "TYPE": "i", "VALUE": [0] },
+                            "Normalized": { "FULL_PATH": "/avatar/parameters/KittyTooth/Normalized", "ACCESS": 3, "TYPE": "f", "VALUE": [0.0] },
+                            "Connected": { "FULL_PATH": "/avatar/parameters/KittyTooth/Connected", "ACCESS": 3, "TYPE": "T", "VALUE": [false] }
+                        }
+                    },
+                    "Blush": { "ACCESS": 3, "TYPE": "F", "VALUE": [false] },
+                    "Label": { "FULL_PATH": "/avatar/parameters/Label", "ACCESS": 3, "TYPE": "s", "VALUE": ["x"] }
+                }
+            }
+        }
+    }"#;
+
+    #[test]
+    fn parses_vrchat_avatar_tree() {
+        let a = parse_avatar(VRCHAT_AVATAR_TREE.as_bytes()).unwrap();
+        assert_eq!(a.id.as_deref(), Some("avtr_1234"));
+        let p = |s: &str| a.params.get(&format!("/avatar/parameters/{s}")).copied();
+        assert_eq!(p("VRMode"), Some(ValueKind::Int));
+        assert_eq!(p("AFK"), Some(ValueKind::Bool));
+        assert_eq!(p("KittyTooth/HR"), Some(ValueKind::Int));
+        assert_eq!(p("KittyTooth/Normalized"), Some(ValueKind::Float));
+        assert_eq!(p("KittyTooth/Connected"), Some(ValueKind::Bool));
+        assert_eq!(
+            p("Blush"),
+            Some(ValueKind::Bool),
+            "path rebuilt when FULL_PATH is missing"
+        );
+        assert_eq!(p("Label"), None, "strings are not avatar parameters");
+        assert_eq!(p("KittyTooth"), None, "folders are not parameters");
+        assert_eq!(a.params.len(), 6);
+    }
+
+    #[test]
+    fn avatar_tree_edge_cases() {
+        let a = parse_avatar(br#"{"CONTENTS":{}}"#).unwrap();
+        assert_eq!(a, AvatarInfo::default());
+        let a = parse_avatar(br#"{"CONTENTS":{"change":{"VALUE":[""]}}}"#).unwrap();
+        assert_eq!(a.id, None);
+        assert!(parse_avatar(b"<html>").is_err());
+    }
+
+    #[tokio::test]
+    async fn fetches_avatar_from_a_server() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let req = http::read_request(&mut s).await.unwrap();
+            assert_eq!(req.path, "/avatar");
+            s.write_all(&http::response(
+                200,
+                "application/json",
+                VRCHAT_AVATAR_TREE.as_bytes(),
+            ))
+            .await
+            .unwrap();
+        });
+        let a = fetch_avatar(addr).await.unwrap();
+        assert_eq!(a.params.len(), 6);
+    }
+
     #[tokio::test]
     async fn resolves_local_vrchat_host_info() {
         // A fake VRChat OSCQuery server on loopback.
@@ -357,5 +506,6 @@ mod tests {
             .unwrap();
         assert_eq!(ep.port, 9555);
         assert!(ep.local);
+        assert_eq!(ep.query, SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
     }
 }

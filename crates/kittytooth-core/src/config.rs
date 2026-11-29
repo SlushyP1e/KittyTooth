@@ -311,6 +311,44 @@ impl Default for ChatboxConfig {
     }
 }
 
+/// What a trigger compares against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerWhen {
+    /// Heart rate at or above `value` bpm.
+    #[default]
+    Bpm,
+    /// Heart rate zone `value` (1-5) or higher.
+    Zone,
+}
+
+/// A bool avatar parameter that turns on while the heart rate is high enough (blush, sweat,
+/// steam...). It turns off again a few bpm below the threshold so it doesn't flicker, and
+/// always turns off when there is no live reading.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trigger {
+    pub enabled: bool,
+    /// Parameter to set; a bare name gets the `/avatar/parameters/` prefix.
+    pub address: String,
+    pub when: TriggerWhen,
+    /// BPM (30-250) or zone (1-5), depending on `when`.
+    pub value: u16,
+}
+
+impl Default for Trigger {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            address: "KittyTooth/Blush".into(),
+            when: TriggerWhen::Bpm,
+            value: 120,
+        }
+    }
+}
+
+pub const MAX_TRIGGERS: usize = 16;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OscConfig {
@@ -322,6 +360,11 @@ pub struct OscConfig {
     pub on_disconnect: DisconnectBehavior,
     /// Advertise KittyTooth via OSCQuery/mDNS and discover VRChat's OSC port.
     pub oscquery: bool,
+    /// With OSCQuery, send VRChat only the parameters its current avatar has. Until the avatar
+    /// is known (or if reading it fails) everything is sent.
+    pub avatar_filter: bool,
+    /// Bool parameters switched on by heart rate thresholds.
+    pub triggers: Vec<Trigger>,
     pub chatbox: ChatboxConfig,
 }
 
@@ -333,6 +376,8 @@ impl Default for OscConfig {
             max_rate: 20,
             on_disconnect: DisconnectBehavior::HoldLast,
             oscquery: true,
+            avatar_filter: true,
+            triggers: Vec::new(),
             chatbox: ChatboxConfig::default(),
         }
     }
@@ -545,6 +590,14 @@ impl Config {
         self.osc.chatbox.interval_secs = self.osc.chatbox.interval_secs.min(60.0);
         if self.osc.chatbox.template.chars().count() > 144 {
             self.osc.chatbox.template = self.osc.chatbox.template.chars().take(144).collect();
+        }
+        self.osc.triggers.truncate(MAX_TRIGGERS);
+        for t in &mut self.osc.triggers {
+            t.address = t.address.trim().to_string();
+            t.value = match t.when {
+                TriggerWhen::Bpm => t.value.clamp(30, crate::processing::MAX_VALID_BPM),
+                TriggerWhen::Zone => t.value.clamp(1, 5),
+            };
         }
         let mut seen = std::collections::HashSet::new();
         for (i, t) in self.osc.targets.iter_mut().enumerate() {
@@ -1023,6 +1076,36 @@ mod tests {
             ConfigStore::parse(r#"{"schema_version":3,"steamvr":{"attach":"hud","opacity":900}}"#).unwrap();
         assert_eq!(c.steamvr.attach, "hud");
         assert_eq!(c.steamvr.opacity, 100);
+    }
+
+    #[test]
+    fn triggers_and_avatar_filter() {
+        let c = Config::default();
+        assert!(
+            c.osc.avatar_filter,
+            "send only the avatar's parameters when it is known"
+        );
+        assert!(c.osc.triggers.is_empty(), "no triggers until the user adds one");
+        let (c, _) = ConfigStore::parse(
+            r#"{"schema_version":3,"osc":{"avatar_filter":false,"triggers":[
+                {"address":" Sweat ","when":"zone","value":9},
+                {"address":"Blush","value":5},
+                {"when":"bpm","value":999}
+            ]}}"#,
+        )
+        .unwrap();
+        assert!(!c.osc.avatar_filter);
+        let t = &c.osc.triggers;
+        assert_eq!(
+            (t[0].address.as_str(), t[0].when, t[0].value),
+            ("Sweat", TriggerWhen::Zone, 5)
+        );
+        assert_eq!((t[1].when, t[1].value), (TriggerWhen::Bpm, 30));
+        assert_eq!((t[2].address.as_str(), t[2].value), ("KittyTooth/Blush", 250));
+        assert!(t.iter().all(|t| t.enabled), "missing fields default on");
+        let mut c = Config::default();
+        c.osc.triggers = vec![Trigger::default(); 40];
+        assert_eq!(c.sanitized().osc.triggers.len(), MAX_TRIGGERS);
     }
 
     #[test]

@@ -57,6 +57,8 @@ pub enum Role {
     Beat,
     /// Connected / enabled flags.
     Connection,
+    /// Heart rate triggers: turned off (not held) on disconnect, like the connection flags.
+    Trigger,
     /// Everything else.
     Value,
 }
