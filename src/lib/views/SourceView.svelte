@@ -4,7 +4,7 @@
   import Choice from "../components/Choice.svelte";
   import StatusChip from "../components/StatusChip.svelte";
   import ErrorBanner from "../components/ErrorBanner.svelte";
-  import { connectionStatus, SOURCE_INFO, SOURCE_ORDER } from "../format";
+  import { clampInt, connectionStatus, SOURCE_INFO, SOURCE_ORDER } from "../format";
   import type { ConnState, SecretKind, SlotStatus, SourceKind } from "../types";
 
   let { navigate }: { navigate: (v: string) => void } = $props();
@@ -277,7 +277,7 @@
               max="65535"
               value={cfg.osc_input.port}
               aria-invalid={oscConflict}
-              onchange={(e) => app.updateConfig((c) => (c.source.osc_input.port = Number(e.currentTarget.value) || 9010))}
+              onchange={(e) => app.updateConfig((c) => (c.source.osc_input.port = clampInt(e.currentTarget.value, 1024, 65535, 9010)))}
             />
           </div>
         </div>
@@ -356,7 +356,7 @@
               max="120"
               value={cfg.fallback.after_secs}
               onchange={(e) =>
-                app.updateConfig((c) => (c.source.fallback.after_secs = Math.min(120, Math.max(2, Number(e.currentTarget.value) || 5))))}
+                app.updateConfig((c) => (c.source.fallback.after_secs = clampInt(e.currentTarget.value, 2, 120, 5)))}
             />
           </div>
         </div>

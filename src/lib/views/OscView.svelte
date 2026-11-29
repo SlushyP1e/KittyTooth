@@ -4,7 +4,7 @@
   import TargetCard from "../components/TargetCard.svelte";
   import Toggle from "../components/Toggle.svelte";
   import Choice from "../components/Choice.svelte";
-  import { formatClock, renderChatbox } from "../format";
+  import { clampInt, formatClock, renderChatbox } from "../format";
   import { defaultTarget } from "../defaults";
   import type { DisconnectBehavior, OscLogEntry } from "../types";
 
@@ -120,7 +120,7 @@
             max="10000"
             step="100"
             value={app.config.osc.keepalive_ms}
-            onchange={(e) => app.updateConfig((c) => (c.osc.keepalive_ms = Math.max(0, Number(e.currentTarget.value) || 0)))}
+            onchange={(e) => app.updateConfig((c) => (c.osc.keepalive_ms = clampInt(e.currentTarget.value, 0, 10_000, 0)))}
           />
         </div>
       </div>
@@ -137,7 +137,7 @@
             max="20"
             value={app.config.osc.max_rate}
             onchange={(e) =>
-              app.updateConfig((c) => (c.osc.max_rate = Math.min(20, Math.max(1, Number(e.currentTarget.value) || 20))))}
+              app.updateConfig((c) => (c.osc.max_rate = clampInt(e.currentTarget.value, 1, 20, 20)))}
           />
         </div>
       </div>

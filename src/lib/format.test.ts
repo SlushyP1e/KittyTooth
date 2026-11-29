@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clampInt,
   connectionStatus,
   formatBpm,
   formatClock,
@@ -99,6 +100,16 @@ describe("validation", () => {
     expect(isValidPort(90.5)).toBe(false);
   });
 
+  it("reads number inputs as whole numbers in range", () => {
+    expect(clampInt("150.5", 0, 10_000, 1000)).toBe(151);
+    expect(clampInt("70000", 1024, 65535, 9010)).toBe(65535);
+    expect(clampInt("-3", 1, 20, 20)).toBe(1);
+    expect(clampInt("", 2, 60, 5)).toBe(5);
+    expect(clampInt("abc", 2, 60, 5)).toBe(5);
+    expect(clampInt(" 12 ", 2, 60, 5)).toBe(12);
+    expect(clampInt(0, 0, 10_000, 1000)).toBe(0);
+    expect(clampInt(Number.NaN, 0, 300, 40)).toBe(40);
+  });
 });
 
 describe("status and chatbox", () => {
