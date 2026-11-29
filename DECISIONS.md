@@ -122,7 +122,9 @@ Findings that shaped the presets:
   is served by the Rust core, so it embeds its own two fonts (`include_bytes!`) and serves them
   at `/fonts/*`.
 * The light theme is derived from the dark tokens: same structure, slate ramp inverted to warm
-  near-whites, and the pink darkened to `#c0466f` so text and lines keep contrast on white.
+  near-whites, and the pink darkened to `#b63e66` so text and lines keep contrast on white.
+  Every text colour (text, body, muted, dim, accent, green, amber, red) keeps at least 4.5:1
+  (WCAG AA) against every background tone in both themes; `src/lib/theme.test.ts` enforces it.
 * Accent: `config.ui.accent` is a preset name (`pink`, `peach`, `lilac`, `sky`) or a custom
   `#rrggbb`. Presets switch `data-accent`, whose values (per theme) live in tokens.css. A custom
   hex sets `--pink` inline and derives `--pink-deep`/`--pink-soft` with `color-mix()`. Older
