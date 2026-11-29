@@ -14,6 +14,8 @@ messages (no bundles) to each enabled target (default `127.0.0.1:9000`).
 * When the sensor disconnects (link lost, or no valid reading for the stale timeout, default
   5 s) the connection flags are sent as `false` **once**. Other values either keep their last
   value (*Hold last value*, default) or are sent once as 0 (*Send 0*).
+* Quitting KittyTooth (tray *Quit*, closing the window with *Close to tray* off, or a
+  termination signal on Linux) sends the connection flags as `false` before it exits.
 * When VRChat reports an avatar change via OSCQuery (`/avatar/change`), every parameter is
   re-sent immediately.
 * "Normalize range" defaults per preset (shown below) and can be overridden per target.

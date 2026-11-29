@@ -43,6 +43,9 @@ Each line of the spec, where it is implemented, and how it is verified.
 - [x] Names verified against upstream source with commits cited: DECISIONS.md "Upstream parameter names"
 - [x] Chatbox template, 2 s minimum, silent option: `osc/chatbox.rs`, `sender.rs` (`chatbox_respects_min_interval`, `chatbox_with_sound`); it `chatbox_template_and_min_interval`
 - [x] Disconnect: Connected=false once, hold last or send 0: it `disconnect_sends_connected_false_once_and_holds`, `disconnect_send_zero_mode`
+- [x] Disconnect frame is exactly each preset's connection flags: `presets.rs` (`disconnect_frame_is_the_connection_flags`); user Disconnect stops retrying until Connect, Forget clears the device: it `user_disconnect_stops_retrying_until_connect_and_forget_clears_device`
+- [x] Every preset's values stay in VRChat's ranges (Int 0-255, Float -1..1) for every BPM: `presets.rs` (`every_preset_stays_in_vrchat_ranges`)
+- [x] Quit (including SIGTERM/SIGINT on Linux) sends Connected=false: `src-tauri/src/lib.rs` (`RunEvent::Exit`, `spawn_signal_handler`) **(HW on Windows)**
 
 ## UI and design
 - [x] Minimal, cute not childish, cat-ear heart motif; dark default, light theme, accent picker: `src/tokens.css`, `src/lib/theme.ts`, `Heart.svelte`, `Logo.svelte`; e2e "settings: theme, accent, diagnostics"; screenshots in `docs/screenshots`
@@ -53,7 +56,7 @@ Each line of the spec, where it is implemented, and how it is verified.
 - [x] Tray icon with live BPM, connect/disconnect, quit: `src-tauri/src/tray.rs`, `core/tray_icon.rs` **(HW)**
 - [x] Always-on-top mini window: `src-tauri/src/windows.rs`, `MiniView.svelte`; e2e "mini window shows BPM"
 - [x] OBS source at http://127.0.0.1:<port>/overlay, transparent: `core/overlay.rs`, `core/overlay.html`; it `overlay_serves_html_and_state`
-- [x] Keyboard accessible, visible focus, reduced motion, contrast, tabular numerals: `src/app.css`; e2e "keyboard navigation...", "respects reduced motion", "BPM text never shifts layout"; `theme.test.ts`
+- [x] Keyboard accessible, visible focus, reduced motion, contrast, tabular numerals: `src/app.css`; e2e "keyboard navigation...", "respects reduced motion", "BPM text never shifts layout"; `theme.test.ts` ("theme contrast": every text colour at least 4.5:1 on every background, both themes)
 - [x] Plain-language errors with fix, no stack traces: `core/error.rs` (`UserError`), `ErrorBanner.svelte`; e2e errors test
 
 ## Performance
