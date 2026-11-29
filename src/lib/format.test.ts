@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   clampInt,
+  formatOscValue,
+  paramStatus,
   connectionStatus,
   formatBpm,
   formatClock,
@@ -140,5 +142,23 @@ describe("sources", () => {
     expect(missingFeatures({ rr: true, battery: true, contact: true })).toEqual([]);
     expect(missingFeatures({ rr: false, battery: true, contact: false })).toEqual(["hrv", "skin contact"]);
     expect(SOURCE_ORDER.map((k) => SOURCE_INFO[k].tag)).toEqual(["ble", "ant", "pulsoid", "hyperate", "osc", "demo"]);
+  });
+});
+
+describe("avatar preview", () => {
+  const base = { address: "/avatar/parameters/KittyTooth/HR", role: "value" as const, avatar_kind: null };
+  it("formats OSC values", () => {
+    expect(formatOscValue({ type: "int", value: 72 })).toBe("72");
+    expect(formatOscValue({ type: "float", value: 0.53125 })).toBe("0.53");
+    expect(formatOscValue({ type: "bool", value: true })).toBe("true");
+  });
+  it("explains how a parameter matches the avatar", () => {
+    const v = { type: "int" as const, value: 72 };
+    expect(paramStatus({ ...base, value: v, on_avatar: true, avatar_kind: "int", sent: true }).tone).toBe("ok");
+    const mismatch = paramStatus({ ...base, value: v, on_avatar: true, avatar_kind: "float", sent: true });
+    expect([mismatch.label, mismatch.tone]).toEqual(["avatar: float", "warn"]);
+    expect(paramStatus({ ...base, value: v, on_avatar: false, sent: false }).label).toBe("skipped");
+    expect(paramStatus({ ...base, value: v, on_avatar: false, sent: true }).tone).toBe("warn");
+    expect(paramStatus({ ...base, value: v, on_avatar: null, sent: true }).label).toBe("sent");
   });
 });

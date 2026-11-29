@@ -7,6 +7,7 @@ import type { Backend, Unlisten } from "./backend";
 import { defaultConfig, emptySnapshot } from "../defaults";
 import { csvFileName, sessionCsv } from "../sessions";
 import { mockSessions } from "./mock-sessions";
+import { MOCK_AVATAR_ID, MOCK_AVATAR_PARAMS, presetMessages, previewParams, triggerMessages } from "./mock-avatar";
 import type {
   BackendEvents,
   Config,
@@ -15,6 +16,7 @@ import type {
   HistoryPoint,
   InitialState,
   OscLogEntry,
+  OscPreview,
   Snapshot,
   AppInfo,
   Capabilities,
@@ -125,6 +127,9 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
   let logSeq = 1;
   let vt = opts.startAt ?? 168; // virtual loop seconds (mid exercise ramp)
   let beatToggle = false;
+  let triggerStates: boolean[] = [];
+  let avatarFetchedMs = Date.now();
+  let avatarLoading = false;
   let sweepUntil = 0;
   let scanTimer: ReturnType<typeof setInterval> | null = null;
   const devices = new Map<string, DiscoveredDevice>();
@@ -192,7 +197,49 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     timers.add(t);
     return t;
   }
+  function liveBpm(): number | null {
+    if (snap.test_sweep) return Math.round(sweepBpm());
+    return snap.data_valid ? snap.bpm : null;
+  }
+  function zoneFloor(n: number) {
+    for (let b = 0; b <= 250; b++) if (zone(b) >= n) return b;
+    return 250;
+  }
+  function triggerThreshold(t: Config["osc"]["triggers"][number]) {
+    return t.when === "bpm" ? t.value : zoneFloor(t.value);
+  }
+  /** Same rules as triggers::update in Rust: on at the threshold, off 3 bpm below it. */
+  function updateTriggers() {
+    const bpm = liveBpm();
+    const ts = config.osc.triggers;
+    triggerStates = ts.map((t, i) => {
+      if (bpm == null || !t.enabled) return false;
+      const th = triggerThreshold(t);
+      return triggerStates[i] ? bpm >= th - 3 : bpm >= th;
+    });
+    snap.triggers = ts
+      .map((t, i) => ({ t, i }))
+      .filter(({ t }) => t.enabled)
+      .map(({ t, i }) => ({
+        address: t.address.startsWith("/") ? t.address : `/avatar/parameters/${t.address}`,
+        threshold_bpm: triggerThreshold(t),
+        active: triggerStates[i],
+      }));
+  }
+  function avatarSummary() {
+    if (!snap.vrchat || !config.osc.oscquery) return null;
+    return {
+      id: MOCK_AVATAR_ID,
+      params: MOCK_AVATAR_PARAMS.length,
+      fetched_ms: avatarFetchedMs,
+      loading: avatarLoading,
+      error: null,
+    };
+  }
+
   function publish() {
+    updateTriggers();
+    snap.avatar = avatarSummary();
     const fb = config.source.fallback;
     snap.source = config.source.active;
     snap.live_source = snap.data_valid || snap.test_sweep ? snap.source : null;
@@ -447,7 +494,13 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
   function init() {
     snap.adapter = scenario === "error" ? "off" : "ready";
     snap.oscquery = { active: true, mdns: true, http_port: 51234, osc_port: 51235, error: null };
-    snap.vrchat = { service: "VRChat-Client-4F2A1C._oscjson._tcp.local.", ip: "127.0.0.1", port: 9000, local: true };
+    snap.vrchat = {
+      service: "VRChat-Client-4F2A1C._oscjson._tcp.local.",
+      ip: "127.0.0.1",
+      port: 9000,
+      local: true,
+      query: "127.0.0.1:51240",
+    };
     snap.targets = [
       {
         id: "vrchat",
@@ -641,6 +694,54 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     },
     async getOscLog() {
       return structuredClone(log);
+    },
+    async getOscPreview(): Promise<OscPreview> {
+      updateTriggers();
+      const avatar = avatarSummary();
+      const bpm = liveBpm();
+      const values = {
+        connected: bpm != null,
+        hr: bpm ?? snap.bpm ?? 0,
+        zone: bpm != null ? zone(bpm) : snap.zone,
+        maxHr: maxHr(),
+        hrvMs: snap.hrv_ms,
+        battery: snap.battery,
+        beatToggle,
+        beatPulse: false,
+        alert: snap.alert ? (snap.alert.kind === "high" ? 1 : 2) : 0,
+      };
+      const trig = triggerMessages(config.osc.triggers, triggerStates);
+      const params = avatar ? MOCK_AVATAR_PARAMS : null;
+      const targets = config.osc.targets
+        .filter((t) => t.enabled)
+        .map((t) => {
+          const vrchat = t.use_oscquery && !!snap.vrchat && ["127.0.0.1", "localhost"].includes(t.host);
+          const filtering = config.osc.avatar_filter && vrchat && !!params;
+          return {
+            id: t.id,
+            name: t.name,
+            vrchat,
+            filtering,
+            params: previewParams([...presetMessages(t, values), ...trig], params, vrchat, filtering),
+          };
+        });
+      return structuredClone({
+        avatar,
+        avatar_params: params ?? [],
+        targets,
+        triggers: snap.triggers,
+        zone: values.zone,
+        connected: values.connected,
+      });
+    },
+    async refreshAvatar() {
+      avatarLoading = true;
+      publish();
+      later(600, () => {
+        avatarLoading = false;
+        avatarFetchedMs = Date.now();
+        publish();
+      });
     },
     async listSessions() {
       return structuredClone(savedSessions().map((s) => s.summary));

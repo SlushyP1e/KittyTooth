@@ -77,6 +77,8 @@ export function defaultConfig(): Config {
       max_rate: 20,
       on_disconnect: "hold_last",
       oscquery: true,
+      avatar_filter: true,
+      triggers: [],
       chatbox: { enabled: false, template: "{hr} bpm {heart}", interval_secs: 2, silent: true },
     },
     ui: {
@@ -133,6 +135,8 @@ export function emptySnapshot(): Snapshot {
     rejected_out_of_range: 0,
     packets: 0,
     alert: null,
+    avatar: null,
+    triggers: [],
   };
 }
 

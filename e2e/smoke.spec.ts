@@ -166,6 +166,34 @@ test("OSC screen: targets, validation, test sweep and live log", async ({ page }
   expect(errors).toEqual([]);
 });
 
+test("OSC page previews the avatar's parameters and runs triggers", async ({ page }) => {
+  const errors = trackErrors(page);
+  await page.goto("/#/osc");
+  await expect(page.getByText(/13 parameters on this avatar/)).toBeVisible();
+  const table = page.getByRole("table", { name: "Parameters sent to VRChat" });
+  const row = (name: string) => table.getByRole("row").filter({ has: page.getByText(name, { exact: true }) });
+  await expect(row("KittyTooth/HR")).toContainText("on avatar");
+  await expect(row("KittyTooth/Ones")).toContainText("skipped");
+  await expect(row("KittyTooth/Normalized")).toContainText("avatar: int");
+  await expect(page.getByTestId("live-zone")).toContainText(/zone \d/);
+
+  // Filter off: everything is sent, and the preview says which ones the avatar lacks.
+  await page.getByRole("switch", { name: "Only send what the avatar has" }).click();
+  await expect(row("KittyTooth/Ones")).toContainText("not on avatar");
+  await page.getByRole("switch", { name: "Only send what the avatar has" }).click();
+
+  // A trigger below the live heart rate turns on, and the avatar has it.
+  await page.getByRole("button", { name: "Add trigger" }).click();
+  await expect(page.getByLabel("Trigger 1 parameter")).toHaveValue("KittyTooth/Blush");
+  await page.getByLabel("Trigger 1 bpm").fill("60");
+  await page.getByLabel("Trigger 1 bpm").press("Enter");
+  await expect(page.getByRole("status", { name: "Trigger 1 is on" })).toBeVisible();
+  await expect(row("KittyTooth/Blush")).toContainText("on avatar");
+  await page.getByRole("button", { name: "Remove trigger 1" }).click();
+  await expect(page.getByText("No triggers yet")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("settings: theme, accent, diagnostics", async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto("/#/settings");

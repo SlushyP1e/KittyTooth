@@ -2,15 +2,18 @@
   import { onMount } from "svelte";
   import { app } from "../stores/app.svelte";
   import TargetCard from "../components/TargetCard.svelte";
+  import AvatarPanel from "../components/AvatarPanel.svelte";
+  import TriggerList from "../components/TriggerList.svelte";
   import Toggle from "../components/Toggle.svelte";
   import Choice from "../components/Choice.svelte";
   import { clampInt, formatClock, renderChatbox } from "../format";
   import { defaultTarget } from "../defaults";
-  import type { DisconnectBehavior, OscLogEntry } from "../types";
+  import type { DisconnectBehavior, OscLogEntry, OscPreview } from "../types";
 
   const s = $derived(app.snapshot);
   const cb = $derived(app.config.osc.chatbox);
   let log = $state.raw<OscLogEntry[]>([]);
+  let preview = $state.raw<OscPreview | null>(null);
   let paused = $state(false);
   const TOKENS = ["{hr}", "{heart}", "{min}", "{avg}", "{max}", "{hrv}", "{zone}", "{battery}"];
 
@@ -28,6 +31,11 @@
     let alive = true;
     const poll = async () => {
       if (!alive) return;
+      if (!document.hidden) {
+        // Built on request by the engine, so it costs nothing while this page is closed.
+        const p = await app.run((a) => a.getOscPreview());
+        if (p && alive) preview = p;
+      }
       if (!paused && !document.hidden) {
         const entries = await app.run((a) => a.getOscLog());
         if (entries && alive) {
@@ -93,6 +101,11 @@
   </div>
 
   <div class="section">
+    <h2 class="section-label">Avatar</h2>
+    <AvatarPanel {preview} />
+  </div>
+
+  <div class="section">
     <h2 class="section-label">
       Targets <span class="spacer"></span>
       <button class="btn small" onclick={addTarget}>Add target</button>
@@ -102,6 +115,13 @@
         <TargetCard target={t} index={i} status={s.targets.find((x) => x.id === t.id)} />
       {/each}
     </div>
+  </div>
+
+  <div class="section">
+    <h2 class="section-label">
+      Triggers <span class="spacer"></span><span>{app.config.osc.triggers.length} / 16</span>
+    </h2>
+    <TriggerList />
   </div>
 
   <div class="section">

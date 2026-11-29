@@ -78,6 +78,73 @@ export interface VrchatEndpoint {
   ip: string;
   port: number;
   local: boolean;
+  /** VRChat's OSCQuery HTTP server, "ip:port". */
+  query: string;
+}
+
+/** What KittyTooth knows about the current VRChat avatar (read over OSCQuery). */
+export interface AvatarSummary {
+  id: string | null;
+  /** Parameters on the avatar, VRChat built-ins included; 0 while unknown. */
+  params: number;
+  fetched_ms: number | null;
+  loading: boolean;
+  /** Why it couldn't be read (everything is sent meanwhile). */
+  error: string | null;
+}
+
+export interface AvatarParam {
+  address: string;
+  kind: ValueKind;
+}
+
+export type OscValue = { type: "int"; value: number } | { type: "float"; value: number } | { type: "bool"; value: boolean };
+export type ParamRole = "beat" | "connection" | "trigger" | "value";
+
+export interface PreviewParam {
+  address: string;
+  value: OscValue;
+  role: ParamRole;
+  /** The avatar has it; null while the avatar is unknown or it isn't an avatar parameter. */
+  on_avatar: boolean | null;
+  avatar_kind: ValueKind | null;
+  /** Actually sent (false when the avatar filter skips it). */
+  sent: boolean;
+}
+
+export interface PreviewTarget {
+  id: string;
+  name: string;
+  vrchat: boolean;
+  filtering: boolean;
+  params: PreviewParam[];
+}
+
+export interface TriggerStatus {
+  address: string;
+  threshold_bpm: number;
+  active: boolean;
+}
+
+/** Live parameter preview for the OSC page. */
+export interface OscPreview {
+  avatar: AvatarSummary | null;
+  avatar_params: AvatarParam[];
+  targets: PreviewTarget[];
+  triggers: TriggerStatus[];
+  zone: number;
+  connected: boolean;
+}
+
+export type TriggerWhen = "bpm" | "zone";
+
+export interface Trigger {
+  enabled: boolean;
+  /** Bool parameter; a bare name gets /avatar/parameters/. */
+  address: string;
+  when: TriggerWhen;
+  /** BPM (30-250) or zone (1-5). */
+  value: number;
 }
 
 export interface OscQueryStatus {
@@ -131,6 +198,9 @@ export interface Snapshot {
   sources: SlotStatus[];
   /** High or low heart rate alert showing right now. */
   alert: AlertStatus | null;
+  /** The VRChat avatar read over OSCQuery (null while VRChat isn't found). */
+  avatar: AvatarSummary | null;
+  triggers: TriggerStatus[];
 }
 
 export type AlertKind = "high" | "low";
@@ -380,6 +450,9 @@ export interface Config {
     max_rate: number;
     on_disconnect: DisconnectBehavior;
     oscquery: boolean;
+    /** Send VRChat only the parameters its current avatar has (once known). */
+    avatar_filter: boolean;
+    triggers: Trigger[];
     chatbox: ChatboxConfig;
   };
   ui: {
