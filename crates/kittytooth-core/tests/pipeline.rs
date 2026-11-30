@@ -1150,13 +1150,11 @@ async fn triggers_turn_off_on_disconnect() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn everything_is_sent_when_the_avatar_is_unknown_or_the_filter_is_off() {
-    // VRChat's OSCQuery server can't be read: send everything.
+    // VRChat's OSCQuery server answers with something unreadable: send everything. (A server
+    // that answers badly fails at once on every OS; a closed port takes ~2 s per try on Windows.)
     let l = Listener::new().await;
-    let dead: SocketAddr = {
-        let s = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        s.local_addr().unwrap()
-    };
-    let h = vrchat_engine(vrchat_config(), steady(400, 90, 660.0, 50), l.port, dead);
+    let broken = FakeVrchat::new("<html>not an OSCQuery tree</html>".into()).await;
+    let h = vrchat_engine(vrchat_config(), steady(400, 90, 660.0, 50), l.port, broken.addr);
     assert!(
         l.wait_for(Duration::from_secs(3), |l| l
             .last(&format!("{KT}Normalized"))
@@ -1164,7 +1162,7 @@ async fn everything_is_sent_when_the_avatar_is_unknown_or_the_filter_is_off() {
             .await
     );
     assert!(
-        until_snap(&h, Duration::from_secs(8), |s| s
+        until_snap(&h, Duration::from_secs(15), |s| s
             .avatar
             .as_ref()
             .is_some_and(|a| a.error.is_some() && !a.loading))
