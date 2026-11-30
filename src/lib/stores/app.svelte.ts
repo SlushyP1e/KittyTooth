@@ -64,7 +64,17 @@ export class AppStore {
       await backend.on("steamvr", (s) => (this.steamvr = s)),
       await backend.on("discord", (s) => (this.discord = s)),
       await backend.on("config", (c) => {
-        if (this.saving !== "pending") this.config = c;
+        if (this.saving !== "pending") {
+          this.config = c;
+          return;
+        }
+        // A settings save is waiting: keep the user's edits, but take the fields only the
+        // engine changes (Connect, Forget, source switch). Otherwise the save would send the
+        // old values back and undo, say, a sensor connected a moment after a settings change.
+        const next = $state.snapshot(this.config) as Config;
+        next.device.last_device = c.device.last_device;
+        next.source.active = c.source.active;
+        this.config = next;
       }),
       await backend.on("beat", (b) => {
         this.beatInterval = b.interval_ms;

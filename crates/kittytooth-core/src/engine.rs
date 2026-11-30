@@ -4,7 +4,7 @@
 //! this task, so OSC never depends on the UI. The UI observes the engine through a `watch`
 //! snapshot, a broadcast event stream and a few shared buffers (history, OSC log).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -16,14 +16,17 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::alerts::{AlertAction, AlertKind, AlertMonitor, AlertStatus};
 use crate::beat::{BeatScheduler, BeatSource};
+use crate::config::ValueKind;
 use crate::config::{Config, ConfigStore, DisconnectBehavior, RememberedDevice};
 use crate::error::{KtError, KtResult, UserError};
 use crate::history::{self, RecordOp, Recorder, SessionMeta, SessionStore, WriterMsg};
 use crate::hrm::SensorContact;
 use crate::osc::chatbox;
-use crate::osc::oscquery::{self, OscQueryEvent, OscQueryHandle, VrchatEndpoint};
-use crate::osc::presets::{self, Metrics, Role};
+use crate::osc::oscquery::{self, AvatarInfo, OscQueryEvent, OscQueryHandle, VrchatEndpoint};
+use crate::osc::presets::{self, Metrics, ParamMsg, Role};
 use crate::osc::sender::{epoch_ms, OscLog, OscLogEntry, Outgoing, TargetSender, TargetStats};
+use crate::osc::triggers::{self, TriggerStatus};
+use crate::osc::OscValue;
 use crate::processing::{Processor, SampleOutcome, SessionStats, MAX_VALID_BPM, MIN_VALID_BPM};
 use crate::sensor::{
     AdapterState, DeviceInfo, DiscoveredDevice, HeartRateBackend, SensorEvent, SensorSession,
@@ -47,6 +50,11 @@ const HISTORY_CAP: usize = 6 * 60 * 60 * 4; // 6 h at 4 samples/s
 const HISTORY_REPLY_CAP: usize = 43_200;
 /// The main source must deliver this long before the engine switches back from the backup.
 pub const FALLBACK_RECOVER: Duration = Duration::from_secs(3);
+/// After VRChat reports an avatar change, wait this long before reading its parameters.
+const AVATAR_CHANGE_DELAY: Duration = Duration::from_millis(500);
+/// An empty or failed avatar read is retried this many times, this far apart.
+const AVATAR_RETRIES: u32 = 3;
+const AVATAR_RETRY_AFTER: Duration = Duration::from_millis(1500);
 /// Rate-limited services are retried no sooner than this.
 const RATE_LIMIT_BACKOFF: Duration = Duration::from_secs(30);
 const PRIMARY: usize = 0;
@@ -142,6 +150,68 @@ pub struct Snapshot {
     pub sources: Vec<SlotStatus>,
     /// High or low heart rate alert showing right now.
     pub alert: Option<AlertStatus>,
+    /// The VRChat avatar read over OSCQuery (`None` while VRChat isn't found).
+    pub avatar: Option<AvatarSummary>,
+    /// Heart rate triggers and whether each is on.
+    pub triggers: Vec<TriggerStatus>,
+}
+
+/// What the engine knows about the current VRChat avatar.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AvatarSummary {
+    pub id: Option<String>,
+    /// Parameters on the avatar (VRChat's built-ins included); 0 while unknown.
+    pub params: usize,
+    /// Unix ms of the last successful read.
+    pub fetched_ms: Option<u64>,
+    /// Reading the avatar right now.
+    pub loading: bool,
+    /// Why the avatar couldn't be read (everything is sent meanwhile).
+    pub error: Option<String>,
+}
+
+/// One parameter on the current avatar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AvatarParam {
+    pub address: String,
+    pub kind: ValueKind,
+}
+
+/// A parameter KittyTooth would send to a target, with its live value and how it matches the
+/// avatar.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PreviewParam {
+    pub address: String,
+    pub value: OscValue,
+    pub role: Role,
+    /// The avatar has this parameter (`None` while the avatar is unknown).
+    pub on_avatar: Option<bool>,
+    /// The parameter's type on the avatar, when it has it.
+    pub avatar_kind: Option<ValueKind>,
+    /// Actually sent (false when the avatar filter skips it).
+    pub sent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PreviewTarget {
+    pub id: String,
+    pub name: String,
+    /// Sending to the VRChat found via OSCQuery.
+    pub vrchat: bool,
+    /// Only the avatar's parameters are sent to this target.
+    pub filtering: bool,
+    pub params: Vec<PreviewParam>,
+}
+
+/// Live parameter preview for the OSC page.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct OscPreview {
+    pub avatar: Option<AvatarSummary>,
+    pub avatar_params: Vec<AvatarParam>,
+    pub targets: Vec<PreviewTarget>,
+    pub triggers: Vec<TriggerStatus>,
+    pub zone: u8,
+    pub connected: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -212,6 +282,10 @@ pub enum Command {
     /// Fires a sample high alert so the user can check notifications and the chatbox.
     TestAlert,
     ResetSession,
+    /// Reads the VRChat avatar's parameters again.
+    RefreshAvatar,
+    /// Builds the live parameter preview.
+    Preview(oneshot::Sender<OscPreview>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -235,6 +309,9 @@ pub struct EngineOptions {
     pub ble_link_floor: Duration,
     /// Folder for saved sessions; `None` records nothing.
     pub history_dir: Option<PathBuf>,
+    /// Treat this VRChat endpoint as found at start, as if OSCQuery discovery reported it
+    /// (tests, and networks where mDNS is blocked).
+    pub static_vrchat: Option<VrchatEndpoint>,
 }
 
 impl Default for EngineOptions {
@@ -244,6 +321,7 @@ impl Default for EngineOptions {
             network_link_floor: Duration::from_secs(20),
             ble_link_floor: Duration::from_secs(30),
             history_dir: None,
+            static_vrchat: None,
         }
     }
 }
@@ -309,6 +387,20 @@ impl EngineHandle {
 
     pub async fn test_alert(&self) -> KtResult<()> {
         self.send(Command::TestAlert).await
+    }
+
+    pub async fn refresh_avatar(&self) -> KtResult<()> {
+        self.send(Command::RefreshAvatar).await
+    }
+
+    /// Every parameter each target would get right now, matched against the current avatar.
+    pub async fn osc_preview(&self) -> KtResult<OscPreview> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::Preview(tx)).await?;
+        tokio::time::timeout(Duration::from_secs(2), rx)
+            .await
+            .map_err(|_| KtError::EngineStopped)?
+            .map_err(|_| KtError::EngineStopped)
     }
 
     pub async fn reset_session(&self) -> KtResult<()> {
@@ -586,6 +678,14 @@ struct Engine {
     alerts: AlertMonitor,
     /// A test alert shows until this time.
     test_alert_until: Option<Instant>,
+
+    // VRChat avatar and triggers
+    /// The current avatar's parameters (only set when VRChat listed some).
+    avatar: Option<AvatarInfo>,
+    avatar_gen: u64,
+    avatar_tx: mpsc::Sender<(u64, KtResult<AvatarInfo>)>,
+    avatar_rx: mpsc::Receiver<(u64, KtResult<AvatarInfo>)>,
+    trigger_states: Vec<bool>,
 }
 
 async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
@@ -614,6 +714,7 @@ impl Engine {
         let (adapter_tx, adapter_rx) = mpsc::channel(4);
         let (resolve_tx, resolve_rx) = mpsc::channel(16);
         let (oscq_tx, oscq_rx) = mpsc::channel(16);
+        let (avatar_tx, avatar_rx) = mpsc::channel(4);
         let running = config.device.auto_connect;
         let processor = Processor::new(config.processing.smoothing);
         Self {
@@ -668,6 +769,11 @@ impl Engine {
             recorder: Recorder::default(),
             history_tx: None,
             test_alert_until: None,
+            avatar: None,
+            avatar_gen: 0,
+            avatar_tx,
+            avatar_rx,
+            trigger_states: Vec::new(),
             latency_sum_us: 0,
         }
     }
@@ -681,6 +787,14 @@ impl Engine {
         }
         self.snap.max_hr = self.config.zones.max_hr();
         self.apply_oscquery().await;
+        if let Some(ep) = self
+            .opts
+            .static_vrchat
+            .clone()
+            .filter(|_| self.config.osc.oscquery)
+        {
+            self.on_oscquery(OscQueryEvent::VrchatFound(ep));
+        }
         self.rebuild_senders();
         self.reconcile(false, false).await;
         let mut tick = tokio::time::interval(TICK);
@@ -708,6 +822,7 @@ impl Engine {
                 Some(s) = self.adapter_rx.recv() => self.on_adapter(s),
                 Some(r) = self.resolve_rx.recv() => self.on_resolved(r),
                 Some(e) = self.oscq_rx.recv() => self.on_oscquery(e),
+                Some(a) = self.avatar_rx.recv() => self.on_avatar(a),
                 _ = tokio::time::sleep_until(wake.into()) => self.on_timers(Instant::now()),
                 _ = tick.tick() => self.on_tick(Instant::now()),
             }
@@ -1002,6 +1117,10 @@ impl Engine {
                 }
                 self.snap.stats = SessionStats::default();
                 self.dirty = true;
+            }
+            Command::RefreshAvatar => self.fetch_avatar(Duration::ZERO),
+            Command::Preview(reply) => {
+                let _ = reply.send(self.preview(Instant::now()));
             }
             Command::Shutdown(_) => {}
         }
@@ -1699,6 +1818,7 @@ impl Engine {
                 }
                 _ => None,
             };
+            s.vrchat = over.is_some();
             if let Some(o) = over {
                 if s.dest != Some(o) {
                     s.dest = Some(o);
@@ -1745,28 +1865,196 @@ impl Engine {
     fn emit_osc(&mut self, now: Instant, force: bool, keepalive: bool) {
         self.update_validity(now);
         let metrics = self.metrics(now);
+        self.update_triggers(&metrics);
+        let trig = triggers::messages(&self.config.osc.triggers, &self.trigger_states);
+        // The avatar's parameters, when the avatar filter applies.
+        let filter_on = self.config.osc.avatar_filter;
+        let avatar = self.avatar.as_ref().filter(|_| filter_on).map(|a| &a.params);
         if metrics.connected {
             self.disconnect_sent = false;
             let ka = (keepalive && self.config.osc.keepalive_ms > 0)
                 .then(|| Duration::from_millis(self.config.osc.keepalive_ms as u64));
             for s in &mut self.senders {
-                let msgs = presets::messages(&s.target, &metrics);
+                let msgs = target_messages(s, &metrics, &trig, avatar);
                 s.offer(&msgs, now, ka, force);
             }
         } else if !self.disconnect_sent || force {
-            // Send Connected=false (and zeros if configured) once, then stay quiet.
+            // Send Connected=false and triggers off (and zeros if configured) once, then stay
+            // quiet.
             self.disconnect_sent = true;
             let zero = self.config.osc.on_disconnect == DisconnectBehavior::SendZero;
             let m = if zero { metrics.zeroed() } else { metrics };
             for s in &mut self.senders {
-                let msgs: Vec<_> = presets::messages(&s.target, &m)
+                let msgs: Vec<_> = target_messages(s, &m, &trig, avatar)
                     .into_iter()
-                    .filter(|p| zero || p.role == Role::Connection)
+                    .filter(|p| zero || matches!(p.role, Role::Connection | Role::Trigger))
                     .collect();
                 s.offer(&msgs, now, None, true);
             }
         }
         self.flush(now);
+    }
+
+    fn update_triggers(&mut self, m: &Metrics) {
+        let triggers = &self.config.osc.triggers;
+        triggers::update(
+            &mut self.trigger_states,
+            triggers,
+            &self.config.zones,
+            m.connected.then_some(m.hr),
+        );
+        if triggers.is_empty() && self.snap.triggers.is_empty() {
+            return;
+        }
+        let st = triggers::statuses(triggers, &self.trigger_states, &self.config.zones);
+        if st != self.snap.triggers {
+            self.snap.triggers = st;
+            self.dirty = true;
+        }
+    }
+
+    // ---------- VRChat avatar ----------
+
+    /// Reads the avatar's parameters from VRChat's OSCQuery server after `delay`.
+    fn fetch_avatar(&mut self, delay: Duration) {
+        let Some(ep) = self.snap.vrchat.clone() else {
+            return;
+        };
+        self.avatar_gen += 1;
+        let gen = self.avatar_gen;
+        self.snap.avatar.get_or_insert_with(Default::default).loading = true;
+        self.dirty = true;
+        let tx = self.avatar_tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            // VRChat fills in a new avatar's tree as it loads: retry an empty or failed read.
+            let mut res = oscquery::fetch_avatar(ep.query).await;
+            for _ in 0..AVATAR_RETRIES {
+                if matches!(&res, Ok(a) if !a.params.is_empty()) {
+                    break;
+                }
+                tokio::time::sleep(AVATAR_RETRY_AFTER).await;
+                res = oscquery::fetch_avatar(ep.query).await;
+            }
+            let _ = tx.send((gen, res)).await;
+        });
+    }
+
+    fn on_avatar(&mut self, (gen, res): (u64, KtResult<AvatarInfo>)) {
+        if gen != self.avatar_gen || self.snap.vrchat.is_none() {
+            return;
+        }
+        // VRChat always lists its built-in parameters, so an empty list means "not known yet",
+        // never "this avatar has nothing": then everything is sent, as before.
+        let summary = match res {
+            Ok(a) if !a.params.is_empty() => {
+                tracing::info!(avatar = ?a.id, params = a.params.len(), "read VRChat avatar parameters");
+                let s = AvatarSummary {
+                    id: a.id.clone(),
+                    params: a.params.len(),
+                    fetched_ms: Some(epoch_ms()),
+                    loading: false,
+                    error: None,
+                };
+                self.avatar = Some(a);
+                s
+            }
+            Ok(a) => {
+                self.avatar = None;
+                AvatarSummary {
+                    id: a.id,
+                    error: Some("VRChat listed no parameters for this avatar, so everything is sent.".into()),
+                    ..Default::default()
+                }
+            }
+            Err(e) => {
+                tracing::info!(error = %e, "could not read the VRChat avatar");
+                self.avatar = None;
+                AvatarSummary {
+                    error: Some(format!(
+                        "Couldn't read the avatar from VRChat ({e}), so everything is sent."
+                    )),
+                    ..Default::default()
+                }
+            }
+        };
+        self.snap.avatar = Some(summary);
+        self.dirty = true;
+        // Messages queued behind the rate limit while everything was being sent may be for
+        // parameters this avatar lacks: drop them, then offer the current values afresh.
+        for s in self.senders.iter_mut().filter(|s| s.vrchat) {
+            s.clear_pending();
+            s.invalidate();
+        }
+        self.disconnect_sent = false;
+        self.emit_osc(Instant::now(), true, false);
+    }
+
+    fn clear_avatar(&mut self) {
+        self.avatar_gen += 1;
+        self.avatar = None;
+        if self.snap.avatar.take().is_some() {
+            self.dirty = true;
+        }
+    }
+
+    /// Every parameter each target would get right now, matched against the avatar.
+    fn preview(&mut self, now: Instant) -> OscPreview {
+        let metrics = self.metrics(now);
+        let trig = triggers::messages(&self.config.osc.triggers, &self.trigger_states);
+        let avatar = self.avatar.as_ref();
+        let filter_on = self.config.osc.avatar_filter;
+        let targets = self
+            .senders
+            .iter()
+            .map(|s| {
+                let filtering = filter_on && s.vrchat && avatar.is_some();
+                let mut all = presets::messages(&s.target, &metrics);
+                all.extend_from_slice(&trig);
+                let params = all
+                    .into_iter()
+                    .map(|p| {
+                        let avatar_param = s.vrchat && p.address.starts_with(crate::osc::AVATAR_PREFIX);
+                        let on_avatar = avatar
+                            .filter(|_| avatar_param)
+                            .map(|a| a.params.contains_key(&p.address));
+                        PreviewParam {
+                            avatar_kind: avatar.and_then(|a| a.params.get(&p.address).copied()),
+                            sent: !(filtering && on_avatar == Some(false)),
+                            on_avatar,
+                            address: p.address,
+                            value: p.value,
+                            role: p.role,
+                        }
+                    })
+                    .collect();
+                PreviewTarget {
+                    id: s.target.id.clone(),
+                    name: s.target.name.clone(),
+                    vrchat: s.vrchat,
+                    filtering,
+                    params,
+                }
+            })
+            .collect();
+        OscPreview {
+            avatar: self.snap.avatar.clone(),
+            avatar_params: avatar
+                .map(|a| {
+                    a.params
+                        .iter()
+                        .map(|(address, &kind)| AvatarParam {
+                            address: address.clone(),
+                            kind,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            targets,
+            triggers: self.snap.triggers.clone(),
+            zone: metrics.zone,
+            connected: metrics.connected,
+        }
     }
 
     fn flush(&mut self, now: Instant) {
@@ -2011,6 +2299,7 @@ impl Engine {
         } else {
             self.oscq = None;
             self.snap.oscquery = OscQueryStatus::default();
+            self.clear_avatar();
             if self.snap.vrchat.take().is_some() {
                 self.apply_vrchat_override();
             }
@@ -2023,20 +2312,25 @@ impl Engine {
             OscQueryEvent::VrchatFound(ep) => {
                 self.snap.vrchat = Some(ep);
                 self.apply_vrchat_override();
+                self.fetch_avatar(Duration::ZERO);
             }
             OscQueryEvent::VrchatLost(name) => {
                 if self.snap.vrchat.as_ref().is_some_and(|v| v.service == name) {
                     self.snap.vrchat = None;
+                    self.clear_avatar();
                     self.apply_vrchat_override();
                 }
             }
             OscQueryEvent::AvatarChanged => {
                 tracing::info!("avatar changed; resending all parameters");
+                // Until the new avatar is read, send everything (VRChat ignores unknown names).
+                self.avatar = None;
                 for s in &mut self.senders {
                     s.invalidate();
                 }
                 self.disconnect_sent = false;
                 self.emit_osc(Instant::now(), true, false);
+                self.fetch_avatar(AVATAR_CHANGE_DELAY);
             }
         }
         self.update_target_status();
@@ -2205,13 +2499,29 @@ impl Engine {
     }
 }
 
+/// Everything a target gets: its preset plus the triggers, minus parameters the avatar doesn't
+/// have when the target sends to the VRChat found via OSCQuery and the avatar is known.
+/// Addresses outside `/avatar/parameters/` are never filtered.
+fn target_messages(
+    s: &TargetSender,
+    m: &Metrics,
+    trig: &[ParamMsg],
+    avatar: Option<&BTreeMap<String, ValueKind>>,
+) -> Vec<ParamMsg> {
+    let mut msgs = presets::messages(&s.target, m);
+    msgs.extend_from_slice(trig);
+    if let Some(params) = avatar.filter(|_| s.vrchat) {
+        msgs.retain(|p| !p.address.starts_with(crate::osc::AVATAR_PREFIX) || params.contains_key(&p.address));
+    }
+    msgs
+}
+
 fn nonblocking_udp(addr: SocketAddr) -> Option<UdpSocket> {
     let s = UdpSocket::bind(addr).ok()?;
     s.set_nonblocking(true).ok()?;
     Some(s)
 }
 
-/// Test sweep: 60 → 180 → 60 bpm over [`SWEEP_LEN`].
 /// Stale timeout learned from recent gaps between readings: `base` for fast senders, else 1.5x
 /// the longest recent gap, capped at [`MAX_LEARNED_GAP`]. Needs 3 gaps before it adapts.
 pub fn learned_stale(gaps: &VecDeque<Duration>, base: Duration) -> Duration {
@@ -2222,6 +2532,7 @@ pub fn learned_stale(gaps: &VecDeque<Duration>, base: Duration) -> Duration {
     base.max(longest.mul_f64(1.5)).min(MAX_LEARNED_GAP)
 }
 
+/// Test sweep: 60 → 180 → 60 bpm over [`SWEEP_LEN`].
 pub fn sweep_bpm(elapsed: Duration) -> f32 {
     let x = (elapsed.as_secs_f32() / SWEEP_LEN.as_secs_f32()).clamp(0.0, 1.0);
     let tri = 1.0 - (2.0 * x - 1.0).abs();

@@ -60,6 +60,8 @@ pub fn run() {
             commands::reset_session,
             commands::get_history,
             commands::get_osc_log,
+            commands::get_osc_preview,
+            commands::refresh_avatar,
             commands::list_sessions,
             commands::get_session,
             commands::delete_session,
@@ -172,6 +174,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     state::sync_autostart(&handle, config.ui.autostart);
 
     tray::create(&handle, &config)?;
+    #[cfg(unix)]
+    spawn_signal_handler(&handle);
     spawn_bridges(&handle, &engine);
     spawn_steamvr_bridge(&handle, steamvr_status);
     spawn_status_bridge(&handle, "discord", discord_status);
@@ -189,6 +193,30 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     Ok(())
+}
+
+/// Quits through the normal exit path on SIGTERM/SIGINT (logout, `kill`, Ctrl+C), so OSC targets
+/// get `Connected=false` instead of keeping the last heart rate forever.
+#[cfg(unix)]
+fn spawn_signal_handler(app: &tauri::AppHandle) {
+    use tokio::signal::unix::{signal, SignalKind};
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt()))
+        else {
+            tracing::warn!("could not listen for termination signals");
+            return;
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+        tracing::info!("termination signal received; quitting");
+        if let Some(state) = app.try_state::<AppState>() {
+            state.quitting.store(true, Ordering::SeqCst);
+        }
+        app.exit(0);
+    });
 }
 
 /// Shows a desktop notification for a heart rate alert.

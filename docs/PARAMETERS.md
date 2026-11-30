@@ -14,8 +14,18 @@ messages (no bundles) to each enabled target (default `127.0.0.1:9000`).
 * When the sensor disconnects (link lost, or no valid reading for the stale timeout, default
   5 s) the connection flags are sent as `false` **once**. Other values either keep their last
   value (*Hold last value*, default) or are sent once as 0 (*Send 0*).
+* Quitting KittyTooth (tray *Quit*, closing the window with *Close to tray* off, or a
+  termination signal on Linux) sends the connection flags as `false` before it exits.
 * When VRChat reports an avatar change via OSCQuery (`/avatar/change`), every parameter is
   re-sent immediately.
+* **Only the avatar's parameters** (OSC page → Avatar, on by default): KittyTooth reads the
+  current avatar's parameter list from VRChat's OSCQuery server (`/avatar`) and sends targets
+  that use *VRChat's port from OSCQuery* only the parameters that avatar has. It reads the list
+  when VRChat is found, about half a second after each avatar change, and on *Refresh*. Until the
+  list is read, if reading fails, or if VRChat lists no parameters at all, **everything is sent**
+  as usual. Addresses outside `/avatar/parameters/` (and the chatbox) are never filtered. The OSC
+  page shows each parameter as *on avatar*, *skipped*, or *avatar: float* when the avatar
+  declares a different type.
 * "Normalize range" defaults per preset (shown below) and can be overridden per target.
 * Every heart rate source (Bluetooth, Pulsoid, HypeRate, OSC input, demo) drives the same
   parameters. With fallback on, the parameters follow whichever source is live; switching
@@ -103,6 +113,25 @@ spaces or `# * , ? [ ] { }`.
 
 Type conversion: **int** rounds, **float** is the raw value, **bool** is `true` when the value is
 ≥ 0.5.
+
+## Triggers
+
+Bool parameters that turn on while your heart rate is high, so the avatar can blush, sweat or
+steam (OSC page → Triggers, up to 16, none by default). Each is sent to every enabled target,
+like the preset parameters.
+
+| Setting | Range | Meaning |
+|---|---|---|
+| Parameter | any address | A bare name like `KittyTooth/Blush` becomes `/avatar/parameters/KittyTooth/Blush` |
+| On at *bpm* | 30-250 | `true` while the heart rate is at or above this |
+| On at *zone* | 1-5 | `true` while in this zone or higher (same boundaries as `KittyTooth/Zone`) |
+
+* Type **bool**. Add a Bool with the same name to the avatar's *Expression Parameters*.
+* It turns off only once the heart rate is **3 bpm below** the threshold, so a heart rate
+  hovering at the line doesn't make the effect flicker.
+* With no live reading (disconnect, stale data) every trigger is sent as `false`, even with
+  *Hold last value*.
+* The test sweep (60 → 180 → 60 bpm) drives triggers too, so you can watch them switch.
 
 ## VRChat chatbox
 

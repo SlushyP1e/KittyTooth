@@ -57,6 +57,8 @@ pub enum Role {
     Beat,
     /// Connected / enabled flags.
     Connection,
+    /// Heart rate triggers: turned off (not held) on disconnect, like the connection flags.
+    Trigger,
     /// Everything else.
     Value,
 }
@@ -451,5 +453,67 @@ mod tests {
         assert_eq!(hrv_normalized(None), 0.0);
         assert_eq!(hrv_normalized(Some(100.0)), 0.5);
         assert_eq!(hrv_normalized(Some(500.0)), 1.0);
+    }
+
+    /// VRChat's expression parameters: Int is 0-255 and Float is -1..1 (anything else is clamped
+    /// or wraps on the avatar). Holds for every preset across every BPM KittyTooth accepts,
+    /// extreme HRV and battery, and with or without a live reading.
+    #[test]
+    fn every_preset_stays_in_vrchat_ranges() {
+        for preset in [Preset::KittyTooth, Preset::HrToVrchat, Preset::Vrcosc] {
+            for hr in 0..=crate::processing::MAX_VALID_BPM {
+                for connected in [true, false] {
+                    let m = Metrics {
+                        connected,
+                        hr,
+                        hr_raw: hr,
+                        hrv_ms: Some(900.0),
+                        battery: Some(100),
+                        avg_10s: Some(hr as f64),
+                        zone: 5,
+                        alert: 2,
+                        ..metrics()
+                    };
+                    for msg in messages(&target(preset), &m) {
+                        match msg.value {
+                            OscValue::Int(i) => assert!((0..=255).contains(&i), "{} = {i}", msg.address),
+                            OscValue::Float(f) => {
+                                assert!((-1.0..=1.0).contains(&f), "{} = {f}", msg.address)
+                            }
+                            OscValue::Bool(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// On disconnect only `Role::Connection` messages go out (unless "send 0" is chosen), so
+    /// each preset must tag exactly its connection flags, and they must all read `false`.
+    #[test]
+    fn disconnect_frame_is_the_connection_flags() {
+        let off = Metrics {
+            connected: false,
+            ..metrics()
+        };
+        let flags = |preset| {
+            let mut v: Vec<(String, OscValue)> = messages(&target(preset), &off)
+                .into_iter()
+                .filter(|m| m.role == Role::Connection)
+                .map(|m| (m.address, m.value))
+                .collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        let f = |a: &str| (format!("/avatar/parameters/{a}"), OscValue::Bool(false));
+        assert_eq!(flags(Preset::KittyTooth), vec![f("KittyTooth/Connected")]);
+        assert_eq!(
+            flags(Preset::HrToVrchat),
+            vec![f("isHRActive"), f("isHRConnected")]
+        );
+        assert_eq!(
+            flags(Preset::Vrcosc),
+            vec![f("VRCOSC/Heartrate/Connected"), f("VRCOSC/Heartrate/Enabled")]
+        );
     }
 }

@@ -117,6 +117,30 @@ test("devices screen scans, lists and connects", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a scan the user stopped stays stopped after the window is hidden and shown", async ({ page }) => {
+  await page.goto("/#/devices");
+  const setHidden = (hidden: boolean) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  const scan = page.getByRole("button", { name: "Scan", exact: true });
+  const stop = page.getByRole("button", { name: "Stop scan" });
+  // Scanning when hidden: stops, then resumes when shown again.
+  await expect(stop).toBeVisible();
+  await setHidden(true);
+  await expect(scan).toBeVisible();
+  await setHidden(false);
+  await expect(stop).toBeVisible();
+  // Stopped by the user: stays stopped.
+  await stop.click();
+  await expect(scan).toBeVisible();
+  await setHidden(true);
+  await setHidden(false);
+  await page.waitForTimeout(500);
+  await expect(scan).toBeVisible();
+});
+
 test("OSC screen: targets, validation, test sweep and live log", async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto("/#/osc");
@@ -139,6 +163,34 @@ test("OSC screen: targets, validation, test sweep and live log", async ({ page }
   await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
   await page.getByRole("switch", { name: "VRChat chatbox" }).click();
   await expect(page.getByLabel("Chatbox preview")).toHaveText(/\d+ bpm/);
+  expect(errors).toEqual([]);
+});
+
+test("OSC page previews the avatar's parameters and runs triggers", async ({ page }) => {
+  const errors = trackErrors(page);
+  await page.goto("/#/osc");
+  await expect(page.getByText(/13 parameters on this avatar/)).toBeVisible();
+  const table = page.getByRole("table", { name: "Parameters sent to VRChat" });
+  const row = (name: string) => table.getByRole("row").filter({ has: page.getByText(name, { exact: true }) });
+  await expect(row("KittyTooth/HR")).toContainText("on avatar");
+  await expect(row("KittyTooth/Ones")).toContainText("skipped");
+  await expect(row("KittyTooth/Normalized")).toContainText("avatar: int");
+  await expect(page.getByTestId("live-zone")).toContainText(/zone \d/);
+
+  // Filter off: everything is sent, and the preview says which ones the avatar lacks.
+  await page.getByRole("switch", { name: "Only send what the avatar has" }).click();
+  await expect(row("KittyTooth/Ones")).toContainText("not on avatar");
+  await page.getByRole("switch", { name: "Only send what the avatar has" }).click();
+
+  // A trigger below the live heart rate turns on, and the avatar has it.
+  await page.getByRole("button", { name: "Add trigger" }).click();
+  await expect(page.getByLabel("Trigger 1 parameter")).toHaveValue("KittyTooth/Blush");
+  await page.getByLabel("Trigger 1 bpm").fill("60");
+  await page.getByLabel("Trigger 1 bpm").press("Enter");
+  await expect(page.getByRole("status", { name: "Trigger 1 is on" })).toBeVisible();
+  await expect(row("KittyTooth/Blush")).toContainText("on avatar");
+  await page.getByRole("button", { name: "Remove trigger 1" }).click();
+  await expect(page.getByText("No triggers yet")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

@@ -35,6 +35,8 @@
   }
 
   function setRange(lo: number, hi: number) {
+    lo = Math.round(lo);
+    hi = Math.round(hi);
     if (Number.isFinite(lo) && Number.isFinite(hi) && lo >= 0 && hi <= 300 && lo < hi) update((t) => (t.range = [lo, hi]));
   }
 

@@ -1,4 +1,6 @@
 import type {
+  OscValue,
+  PreviewParam,
   BodySensorLocation,
   Capabilities,
   ConnState,
@@ -223,6 +225,17 @@ export function isValidPort(p: number): boolean {
   return Number.isInteger(p) && p >= 1 && p <= 65535;
 }
 
+/**
+ * Reads a number input as a whole number within `min..=max`; empty or non-numeric input gives
+ * `fallback`. The backend stores these as unsigned integers and rejects the whole config on a
+ * fraction or an out-of-range value, so every integer setting goes through this.
+ */
+export function clampInt(raw: string | number, min: number, max: number, fallback: number): number {
+  const n = typeof raw === "number" ? raw : raw.trim() === "" ? NaN : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
 export function renderChatbox(template: string, s: Snapshot, phase = true): string {
   const dash = (v: number | null | undefined, d = 0) => (v == null ? "--" : v.toFixed(d));
   return template
@@ -235,4 +248,32 @@ export function renderChatbox(template: string, s: Snapshot, phase = true): stri
     .replaceAll("{zone}", String(s.zone))
     .replaceAll("{battery}", dash(s.battery))
     .slice(0, 144);
+}
+
+/** An OSC value as the preview shows it. */
+export function formatOscValue(v: OscValue): string {
+  if (v.type === "float") return v.value.toFixed(2);
+  return String(v.value);
+}
+
+export type Tone = "ok" | "warn" | "neutral";
+
+/** How a parameter matches the VRChat avatar, for the live preview. */
+export function paramStatus(p: PreviewParam): { label: string; tone: Tone; title: string } {
+  if (p.on_avatar === true) {
+    if (p.avatar_kind && p.avatar_kind !== p.value.type) {
+      return {
+        label: `avatar: ${p.avatar_kind}`,
+        tone: "warn",
+        title: `The avatar declares this as ${p.avatar_kind}, but KittyTooth sends ${p.value.type}. Change its type in your avatar's Expression Parameters.`,
+      };
+    }
+    return { label: "on avatar", tone: "ok", title: "The avatar has this parameter." };
+  }
+  if (p.on_avatar === false) {
+    return p.sent
+      ? { label: "not on avatar", tone: "warn", title: "The avatar doesn't have this parameter. It's still sent because the avatar filter is off." }
+      : { label: "skipped", tone: "neutral", title: "The avatar doesn't have this parameter, so it isn't sent." };
+  }
+  return { label: "sent", tone: "neutral", title: "Sent (the avatar is unknown, or this target isn't VRChat)." };
 }

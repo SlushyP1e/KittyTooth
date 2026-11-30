@@ -122,7 +122,9 @@ Findings that shaped the presets:
   is served by the Rust core, so it embeds its own two fonts (`include_bytes!`) and serves them
   at `/fonts/*`.
 * The light theme is derived from the dark tokens: same structure, slate ramp inverted to warm
-  near-whites, and the pink darkened to `#c0466f` so text and lines keep contrast on white.
+  near-whites, and the pink darkened to `#b63e66` so text and lines keep contrast on white.
+  Every text colour (text, body, muted, dim, accent, green, amber, red) keeps at least 4.5:1
+  (WCAG AA) against every background tone in both themes; `src/lib/theme.test.ts` enforces it.
 * Accent: `config.ui.accent` is a preset name (`pink`, `peach`, `lilac`, `sky`) or a custom
   `#rrggbb`. Presets switch `data-accent`, whose values (per theme) live in tokens.css. A custom
   hex sets `--pink` inline and derives `--pink-deep`/`--pink-soft` with `color-mix()`. Older
@@ -318,3 +320,32 @@ linked from <https://developers.hyperate.io/>, whose live demo uses the same pro
   secrets and `libloading` (SteamVR's client, loaded at runtime).
 * `@playwright/test` is pinned to 1.63.0 to match the browser build available in the
   development environment; CI installs the matching Chromium.
+
+## Avatar-aware sending and triggers
+
+* **Where the parameter list comes from.** VRChat's own OSCQuery server lists the current
+  avatar's parameters under `/avatar/parameters` (nested folders for names with slashes; types
+  `i`, `f`, `T`) and the avatar id at `/avatar/change`. KittyTooth already finds that server over
+  mDNS for the OSC port, so it reads `/avatar` from the same address. It uses each node's
+  `FULL_PATH` and rebuilds the path from names only if a server leaves it out.
+* **When it is read.** When VRChat is found, ~0.5 s after VRChat sends `/avatar/change` (which it
+  already sends us because our own OSCQuery tree lists that path), and on *Refresh*. An empty or
+  failed read is retried 3 times, 1.5 s apart, because a new avatar's tree fills in as it loads.
+  No polling.
+* **Fail open.** Filtering only happens with a successfully read, non-empty list. VRChat always
+  lists its built-in parameters (`VRMode`, `AFK`, ...), so an empty list means "not known", never
+  "this avatar has nothing". Until then, on errors, and right after an avatar change, everything
+  is sent as before; VRChat ignores parameters an avatar doesn't have, so over-sending is
+  harmless, while wrongly filtering would silently break avatars.
+* **Which targets.** Only targets whose destination is the VRChat found via OSCQuery (*Use
+  VRChat's port from OSCQuery* on, and the host is that VRChat). Other OSC apps get everything.
+  Addresses outside `/avatar/parameters/` are never filtered.
+* **No type conversion.** If the avatar declares a parameter with another type, KittyTooth still
+  sends its own type and the preview flags it, rather than guessing a conversion.
+* **Triggers** are their own role: like the connection flags they are sent `false` once on
+  disconnect, even in *Hold last value* mode, because a blush or steam effect stuck on without a
+  heart rate is wrong. 3 bpm hysteresis; zone triggers use exactly `ZoneConfig::zone`'s boundary
+  (`zone_floor`).
+* **Preview on request.** The OSC page polls `get_osc_preview` (as it already polls the log);
+  the engine builds it only when asked, so it costs nothing while the page is closed, and the
+  full parameter list stays out of the snapshot that is sent to every window.

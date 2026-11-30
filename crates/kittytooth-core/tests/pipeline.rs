@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 
 use kittytooth_core::config::{
     ChatboxConfig, Config, CustomMapping, DisconnectBehavior, Metric, OscTarget, Preset, RememberedDevice,
-    ValueKind,
+    Trigger, TriggerWhen, ValueKind,
 };
 use kittytooth_core::engine::{self, ConnState, EngineHandle, EngineOptions};
 use kittytooth_core::hrm::SensorContact;
+use kittytooth_core::osc::oscquery::VrchatEndpoint;
 use kittytooth_core::sensor::mock::{MockBackend, MockDevice, MockStep};
 use rosc::{OscPacket, OscType};
 use tokio::net::UdpSocket;
@@ -400,6 +401,42 @@ async fn disconnect_sends_connected_false_once_and_holds() {
         "hold last value"
     );
     assert_eq!(h.snapshot().state, ConnState::Idle);
+    h.shutdown().await;
+}
+
+/// Disconnect means "stop": no reconnect attempts until the user connects again, and Forget
+/// drops the remembered sensor so it isn't auto-connected on the next launch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_disconnect_stops_retrying_until_connect_and_forget_clears_device() {
+    let l = Listener::new().await;
+    let (h, backend) = start(
+        base_config(vec![target("t", l.port, Preset::KittyTooth)]),
+        steady(400, 70, 857.0, 50),
+    );
+    let connected = |v: bool| move |l: &Listener| l.last(&format!("{KT}Connected")) == Some(OscType::Bool(v));
+    assert!(l.wait_for(Duration::from_secs(5), connected(true)).await);
+    h.disconnect().await.unwrap();
+    assert!(l.wait_for(Duration::from_secs(2), connected(false)).await);
+    let calls = backend.connect_calls();
+    tokio::time::sleep(Duration::from_millis(3500)).await; // longer than the first backoff steps
+    assert_eq!(backend.connect_calls(), calls, "no reconnects after Disconnect");
+    assert_eq!(h.snapshot().state, ConnState::Idle);
+
+    h.connect("test:1", "Test Strap").await.unwrap();
+    assert!(l.wait_for(Duration::from_secs(5), connected(true)).await);
+    assert_eq!(backend.connect_calls(), calls + 1);
+
+    assert!(h.config().device.last_device.is_some());
+    h.forget().await.unwrap();
+    assert!(l.wait_for(Duration::from_secs(2), connected(false)).await);
+    let gone = async {
+        while h.config().device.last_device.is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(2), gone)
+        .await
+        .expect("Forget clears the remembered device");
     h.shutdown().await;
 }
 
@@ -861,5 +898,299 @@ async fn slow_sender_stays_connected() {
         "all readings arrive"
     );
     assert_eq!(backend.connect_calls(), 1, "no reconnects for a slow sender");
+    h.shutdown().await;
+}
+
+// ---------- VRChat avatar (OSCQuery) and triggers ----------
+
+/// A fake VRChat OSCQuery server: answers `/avatar` with whatever tree is set.
+struct FakeVrchat {
+    addr: SocketAddr,
+    tree: Arc<Mutex<String>>,
+    _task: tokio::task::JoinHandle<()>,
+}
+
+impl FakeVrchat {
+    async fn new(tree: String) -> Self {
+        use tokio::io::AsyncWriteExt;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let tree = Arc::new(Mutex::new(tree));
+        let t = tree.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = l.accept().await else {
+                    continue;
+                };
+                let body = t.lock().unwrap().clone();
+                tokio::spawn(async move {
+                    let Ok(req) = kittytooth_core::http::read_request(&mut s).await else {
+                        return;
+                    };
+                    let resp = if req.path == "/avatar" {
+                        kittytooth_core::http::response(200, "application/json", body.as_bytes())
+                    } else {
+                        kittytooth_core::http::response(404, "text/plain", b"not found")
+                    };
+                    let _ = s.write_all(&resp).await;
+                });
+            }
+        });
+        Self {
+            addr,
+            tree,
+            _task: task,
+        }
+    }
+}
+
+/// VRChat's `/avatar` node for an avatar with `params` (name, OSC type tag) plus built-ins.
+fn avatar_tree(id: &str, params: &[(&str, &str)]) -> String {
+    let mut contents = serde_json::Map::new();
+    for (name, ty) in [("VRMode", "i"), ("AFK", "T")].iter().chain(params) {
+        contents.insert(
+            name.to_string(),
+            serde_json::json!({ "FULL_PATH": format!("/avatar/parameters/{name}"), "ACCESS": 3, "TYPE": ty }),
+        );
+    }
+    serde_json::json!({
+        "FULL_PATH": "/avatar",
+        "CONTENTS": {
+            "change": { "FULL_PATH": "/avatar/change", "TYPE": "s", "VALUE": [id] },
+            "parameters": { "FULL_PATH": "/avatar/parameters", "CONTENTS": contents }
+        }
+    })
+    .to_string()
+}
+
+fn vrchat_engine(cfg: Config, steps: Vec<MockStep>, osc_port: u16, query: SocketAddr) -> EngineHandle {
+    let backend = Arc::new(MockBackend::new(vec![MockDevice::scripted(
+        "test:1",
+        "Test Strap",
+        steps,
+    )]));
+    engine::start(
+        cfg,
+        None,
+        backend,
+        EngineOptions {
+            mdns: false,
+            ble_link_floor: Duration::ZERO,
+            static_vrchat: Some(VrchatEndpoint {
+                service: "VRChat-Client-TEST._oscjson._tcp.local.".into(),
+                ip: "127.0.0.1".parse().unwrap(),
+                port: osc_port,
+                local: true,
+                query,
+            }),
+            ..Default::default()
+        },
+    )
+}
+
+/// The default VRChat target, with OSCQuery on, pointing at a manual port nothing listens on;
+/// the discovered VRChat port takes over.
+fn vrchat_config() -> Config {
+    let mut t = target("vrchat", 9, Preset::KittyTooth);
+    t.use_oscquery = true;
+    let mut c = base_config(vec![t]);
+    c.osc.oscquery = true;
+    c
+}
+
+async fn until_snap(h: &EngineHandle, timeout: Duration, f: impl Fn(&engine::Snapshot) -> bool) -> bool {
+    let t0 = Instant::now();
+    while t0.elapsed() < timeout {
+        if f(&h.snapshot()) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn avatar_filter_sends_only_the_avatars_parameters_and_triggers() {
+    let l = Listener::new().await;
+    let vrc = FakeVrchat::new(avatar_tree(
+        "avtr_one",
+        &[
+            ("KittyTooth/HR", "i"),
+            ("KittyTooth/Connected", "T"),
+            ("Blush", "T"),
+        ],
+    ))
+    .await;
+    let mut cfg = vrchat_config();
+    cfg.osc.triggers = vec![Trigger {
+        address: "Blush".into(),
+        value: 100,
+        ..Default::default()
+    }];
+    // A tight rate limit guarantees a backlog while everything is being sent (before the avatar
+    // is read and right after it changes), so leftovers from that queue are caught below.
+    cfg.osc.max_rate = 5;
+    let h = vrchat_engine(cfg, steady(600, 120, 500.0, 50), l.port, vrc.addr);
+
+    assert!(
+        until_snap(&h, Duration::from_secs(3), |s| s
+            .avatar
+            .as_ref()
+            .is_some_and(|a| a.fetched_ms.is_some()))
+        .await,
+        "avatar read over OSCQuery"
+    );
+    let a = h.snapshot().avatar.unwrap();
+    assert_eq!((a.id.as_deref(), a.params), (Some("avtr_one"), 5));
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| l.last(&format!("{KT}HR"))
+            == Some(OscType::Int(120))
+            && l.last("/avatar/parameters/Blush") == Some(OscType::Bool(true)))
+            .await
+    );
+
+    // From now on (incl. 1 s keepalives) only what the avatar has is sent.
+    let from = l.len();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let sent: std::collections::BTreeSet<String> =
+        l.all()[from..].iter().map(|(_, a, _)| a.clone()).collect();
+    let allowed = [
+        format!("{KT}HR"),
+        format!("{KT}Connected"),
+        "/avatar/parameters/Blush".to_string(),
+    ];
+    assert!(!sent.is_empty());
+    assert!(sent.iter().all(|a| allowed.contains(a)), "unexpected: {sent:?}");
+
+    // The preview shows what is skipped and why.
+    let p = h.osc_preview().await.unwrap();
+    let t = &p.targets[0];
+    assert!(t.vrchat && t.filtering);
+    let get = |a: &str| t.params.iter().find(|x| x.address == a).unwrap();
+    let hr = get(&format!("{KT}HR"));
+    assert_eq!(
+        (hr.on_avatar, hr.avatar_kind, hr.sent),
+        (Some(true), Some(ValueKind::Int), true)
+    );
+    let norm = get(&format!("{KT}Normalized"));
+    assert_eq!((norm.on_avatar, norm.sent), (Some(false), false));
+    assert_eq!(p.avatar_params.len(), 5);
+    assert!(p.triggers[0].active);
+    assert!(p.connected);
+
+    // Avatar change: the new avatar has Normalized, so it starts arriving.
+    *vrc.tree.lock().unwrap() = avatar_tree(
+        "avtr_two",
+        &[
+            ("KittyTooth/HR", "i"),
+            ("KittyTooth/Normalized", "f"),
+            ("KittyTooth/Connected", "T"),
+        ],
+    );
+    let osc_port = h.snapshot().oscquery.osc_port.unwrap();
+    let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let pkt =
+        kittytooth_core::osc::encode_message("/avatar/change", vec![OscType::String("avtr_two".into())])
+            .unwrap();
+    sock.send_to(&pkt, ("127.0.0.1", osc_port)).await.unwrap();
+    assert!(
+        until_snap(&h, Duration::from_secs(4), |s| s.avatar.as_ref().is_some_and(
+            |a| a.id.as_deref() == Some("avtr_two") && a.fetched_ms.is_some()
+        ))
+        .await
+    );
+    // Nothing the new avatar lacks may arrive once it is read, including messages that were
+    // queued behind the rate limit while everything was being sent after the change.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let from = l.len();
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    let sent: std::collections::BTreeSet<String> =
+        l.all()[from..].iter().map(|(_, a, _)| a.clone()).collect();
+    let allowed = [
+        format!("{KT}HR"),
+        format!("{KT}Normalized"),
+        format!("{KT}Connected"),
+    ];
+    assert!(sent.contains(&format!("{KT}Normalized")), "{sent:?}");
+    assert!(
+        sent.iter().all(|a| allowed.contains(a)),
+        "unexpected after the read: {sent:?}"
+    );
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn triggers_turn_off_on_disconnect() {
+    let l = Listener::new().await;
+    let mut cfg = base_config(vec![target("t", l.port, Preset::KittyTooth)]);
+    cfg.osc.triggers = vec![Trigger {
+        address: "Sweat".into(),
+        when: TriggerWhen::Zone,
+        value: 3, // 70 % of 190 = 133 bpm
+        ..Default::default()
+    }];
+    let (h, _) = start(cfg, steady(400, 140, 430.0, 50));
+    let sweat = "/avatar/parameters/Sweat";
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| l.last(sweat)
+            == Some(OscType::Bool(true)))
+            .await
+    );
+    assert!(h.snapshot().triggers[0].active);
+    h.disconnect().await.unwrap();
+    assert!(
+        l.wait_for(Duration::from_secs(2), |l| l.last(sweat)
+            == Some(OscType::Bool(false)))
+            .await,
+        "a trigger never stays on without a live reading"
+    );
+    assert!(!h.snapshot().triggers[0].active);
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn everything_is_sent_when_the_avatar_is_unknown_or_the_filter_is_off() {
+    // VRChat's OSCQuery server answers with something unreadable: send everything. (A server
+    // that answers badly fails at once on every OS; a closed port takes ~2 s per try on Windows.)
+    let l = Listener::new().await;
+    let broken = FakeVrchat::new("<html>not an OSCQuery tree</html>".into()).await;
+    let h = vrchat_engine(vrchat_config(), steady(400, 90, 660.0, 50), l.port, broken.addr);
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| l
+            .last(&format!("{KT}Normalized"))
+            .is_some())
+            .await
+    );
+    assert!(
+        until_snap(&h, Duration::from_secs(15), |s| s
+            .avatar
+            .as_ref()
+            .is_some_and(|a| a.error.is_some() && !a.loading))
+        .await,
+        "the read failure is reported"
+    );
+    h.shutdown().await;
+
+    // Avatar known, but the filter is off: everything is still sent.
+    let l = Listener::new().await;
+    let vrc = FakeVrchat::new(avatar_tree("avtr_one", &[("KittyTooth/HR", "i")])).await;
+    let mut cfg = vrchat_config();
+    cfg.osc.avatar_filter = false;
+    let h = vrchat_engine(cfg, steady(400, 90, 660.0, 50), l.port, vrc.addr);
+    assert!(
+        until_snap(&h, Duration::from_secs(3), |s| s
+            .avatar
+            .as_ref()
+            .is_some_and(|a| a.fetched_ms.is_some()))
+        .await
+    );
+    let from = l.len();
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| l.all()[from..]
+            .iter()
+            .any(|(_, a, _)| a == &format!("{KT}Normalized")))
+            .await
+    );
+    assert!(!h.osc_preview().await.unwrap().targets[0].filtering);
     h.shutdown().await;
 }

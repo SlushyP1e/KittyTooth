@@ -5,6 +5,7 @@ import type {
   HistoryPoint,
   InitialState,
   OscLogEntry,
+  OscPreview,
   SecretKind,
   Session,
   SessionSummary,
@@ -40,6 +41,10 @@ export interface Backend {
   resetSession(): Promise<void>;
   getHistory(sinceMs: number): Promise<HistoryPoint[]>;
   getOscLog(): Promise<OscLogEntry[]>;
+  /** Live parameters per target, matched against the VRChat avatar. */
+  getOscPreview(): Promise<OscPreview>;
+  /** Reads the VRChat avatar's parameters again. */
+  refreshAvatar(): Promise<void>;
   /** Saved sessions, newest first. */
   listSessions(): Promise<SessionSummary[]>;
   getSession(id: string): Promise<Session>;

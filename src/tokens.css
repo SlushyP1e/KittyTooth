@@ -92,7 +92,8 @@
   color-scheme: dark;
 }
 
-/* ---------- Light (derived: same structure, neutral greys, deeper accent for contrast) ---------- */
+/* ---------- Light (derived: same structure, neutral greys, deeper accent for contrast) ----------
+ * Text colours keep at least 4.5:1 (WCAG AA) on every background tone; theme.test.ts checks it. */
 :root[data-theme="light"] {
   --slate-0: #f3f3f1;
   --slate-1: #fbfbfa;
@@ -102,16 +103,16 @@
   --line: rgba(0, 0, 0, 0.07);
   --line-2: rgba(0, 0, 0, 0.11);
   --hover: rgba(0, 0, 0, 0.035);
-  --dim: #7c7f88;
+  --dim: #676a72;
   --text: #15171c;
   --body: #3a3d45;
-  --muted: #686b75;
-  --pink: #c0466f;
+  --muted: #5b5e68;
+  --pink: #b63e66;
   --pink-deep: #9e3458;
-  --pink-soft: rgba(192, 70, 111, 0.1);
-  --green: #2f8f5f;
-  --amber: #a87818;
-  --red: #c2454f;
+  --pink-soft: rgba(182, 62, 102, 0.1);
+  --green: #277850;
+  --amber: #896214;
+  --red: #bb3d47;
   --knob-on: #ffffff;
   --zone-0: #a3a6ae;
   --zone-1: #3f7fd9;

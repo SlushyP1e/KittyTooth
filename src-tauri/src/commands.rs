@@ -2,7 +2,7 @@
 
 use kittytooth_core::config::{Config, ConfigStore};
 use kittytooth_core::discord::DiscordStatus;
-use kittytooth_core::engine::{HistoryPoint, Snapshot};
+use kittytooth_core::engine::{HistoryPoint, OscPreview, Snapshot};
 use kittytooth_core::history::{self, Session, SessionStore, SessionSummary};
 use kittytooth_core::osc::sender::OscLogEntry;
 use kittytooth_core::sensor::DiscoveredDevice;
@@ -293,6 +293,18 @@ pub async fn export_session(
 #[tauri::command]
 pub fn get_osc_log(state: State<'_, AppState>) -> Vec<OscLogEntry> {
     state.engine.osc_log()
+}
+
+/// Live parameters per target, matched against the VRChat avatar (OSC page).
+#[tauri::command]
+pub async fn get_osc_preview(state: State<'_, AppState>) -> CmdResult<OscPreview> {
+    state.engine.osc_preview().await.map_err(err)
+}
+
+/// Reads the VRChat avatar's parameters again over OSCQuery.
+#[tauri::command]
+pub async fn refresh_avatar(state: State<'_, AppState>) -> CmdResult<()> {
+    state.engine.refresh_avatar().await.map_err(err)
 }
 
 #[tauri::command]

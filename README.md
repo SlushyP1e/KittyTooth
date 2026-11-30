@@ -24,6 +24,10 @@ has its own richer parameter set, a VRChat chatbox mode, a beat-synced heart, an
 <td><img src="docs/screenshots/source-pulsoid.png" alt="Source page with Pulsoid and a backup"></td>
 <td><img src="docs/screenshots/osc-log.png" alt="OSC live log"></td>
 </tr>
+<tr>
+<td><img src="docs/screenshots/history.png" alt="History page"></td>
+<td><img src="docs/screenshots/history-session.png" alt="A saved session with graphs, zones and alerts"></td>
+</tr>
 </table>
 
 <sub>Screenshots are generated automatically by Playwright against the built-in demo sensor
@@ -45,6 +49,11 @@ has its own richer parameter set, a VRChat chatbox mode, a beat-synced heart, an
 * **Real heartbeats**: beat events follow the sensor's RR intervals (or BPM if it has none).
 * **OSC presets**: KittyTooth, HRtoVRChat compatible, VRCOSC compatible, or fully custom.
   Multiple targets, OSCQuery discovery of VRChat, keepalive, strict 20 msg/s cap per target.
+* **Avatar-aware**: reads your current avatar's parameters from VRChat over OSCQuery and only
+  sends the ones it has. The OSC page shows every parameter live, whether your avatar has it
+  (and with the right type), and the current zone, which makes avatar setup easy to check.
+* **Triggers**: Bools that switch on above a BPM or zone, so your avatar can blush, sweat or
+  steam when your heart rate climbs.
 * **VRChat chatbox** with a template (`{hr} bpm {heart}`), 2 s minimum interval, silent mode.
 * **Heart rate alerts** (Settings → Alerts): high and low limits, a wait so one spike doesn't set
   them off, and reminders while it lasts. Shows a desktop notification, a chime (rising = high,
@@ -156,19 +165,59 @@ Full address/type/range tables are in [docs/PARAMETERS.md](docs/PARAMETERS.md).
 Add these to your avatar's *Expression Parameters* (only the ones you use; mark them *not
 synced* if only you need them, *synced* if others should see them):
 
-| Parameter | Type | Use it for |
-|---|---|---|
-| `KittyTooth/HR` | Int | Number displays (or use `Ones`/`Tens`/`Hundreds` Ints for digit textures) |
-| `KittyTooth/Normalized` | Float | Blend trees, gauges, color ramps (0 at 40 bpm, 1 at 200 bpm by default) |
-| `KittyTooth/BeatPulse` | Bool | Trigger a "thump" animation on each beat |
-| `KittyTooth/Beat` | Bool | Toggles every beat; cheaper to sync than `BeatPulse` |
-| `KittyTooth/Connected` | Bool | Hide the display when no sensor is connected |
-| `KittyTooth/Zone` | Int | Change colors by training zone (0-5) |
-| `KittyTooth/Alert` | Int | Flash, tint or show an icon on a heart rate alert (0 none, 1 high, 2 low), so you see it in VR |
-| `KittyTooth/HRV`, `Percent`, `Battery` | Float | Extras |
+| Parameter | Type | Range | Use it for |
+|---|---|---|---|
+| `KittyTooth/HR` | Int | 0-250 | Number displays |
+| `KittyTooth/Ones`, `Tens`, `Hundreds` | Int | 0-9 | Digit textures (`Hundreds` is 0-2) |
+| `KittyTooth/Normalized` | Float | 0-1 | Blend trees, gauges, color ramps (0 at 40 bpm, 1 at 200 bpm by default) |
+| `KittyTooth/Percent` | Float | 0-1 | Fraction of your max heart rate |
+| `KittyTooth/BeatPulse` | Bool | | `true` for 100 ms on each beat: trigger a "thump" animation |
+| `KittyTooth/Beat` | Bool | | Toggles every beat; cheaper to sync than `BeatPulse` |
+| `KittyTooth/Connected` | Bool | | Hide the display when there is no live reading |
+| `KittyTooth/Zone` | Int | 0-5 | Change colors by training zone |
+| `KittyTooth/Alert` | Int | 0-2 | Flash, tint or show an icon on a heart rate alert (0 none, 1 high, 2 low), so you see it in VR |
+| `KittyTooth/HRV` | Float | 0-1 | RMSSD, 0-200 ms mapped to 0-1 (0 when the sensor sends no beat intervals) |
+| `KittyTooth/Battery` | Float | 0-1 | Sensor battery, only sent when the sensor reports it |
+
+All parameters live under `/avatar/parameters/`. Every type and range is the same in every
+heart rate source.
 
 Tip: VRChat syncs at roughly 5-10 updates/s, so for remote players prefer the `Beat` toggle
 and drive the animation locally rather than relying on the 100 ms `BeatPulse`.
+
+### What gets sent, and when
+
+* Default target: VRChat on `127.0.0.1:9000`. Change the host and port (or add more targets)
+  on the **OSC** page; with *Use VRChat's port from OSCQuery* on, KittyTooth follows VRChat's
+  port automatically.
+* Only parameters your current avatar has are sent to VRChat, once KittyTooth has read the
+  avatar over OSCQuery (until then, or if it can't, everything is sent).
+* A value is sent when it changes, plus a 1 s keepalive so VRChat picks it up after an avatar
+  change or a late OSC enable. Never more than 20 messages per second per target; beats go
+  first when the budget is tight.
+* **When the sensor disconnects** (link lost, strap off, or no valid reading for the stale
+  timeout, 5 s by default) the connection flags are sent as `false` once. The other values
+  keep their last value, or are zeroed if you pick *When the sensor disconnects → Send 0* on
+  the OSC page. Nothing else is sent until readings return.
+* Quitting KittyTooth sends `Connected = false` before it closes.
+
+### Triggers (blush, sweat, steam)
+
+On the **OSC** page under **Triggers**, press **Add trigger**, name it (for example
+`KittyTooth/Blush`) and pick *on at 120 bpm* or *on at zone 4*. Add a **Bool** with the same
+name to your avatar's Expression Parameters and use it in your animator. It turns on at the
+threshold, off again 3 bpm below it, and always off when there's no reading. **Send test sweep**
+runs from 60 to 180 bpm, so you can watch each trigger switch on your avatar.
+
+### Checking your avatar
+
+With VRChat running and OSC on, the **OSC** page's **Avatar** section lists every parameter
+KittyTooth sends with its live value: *on avatar*, *skipped* (your avatar doesn't have it, so it
+isn't sent), or *avatar: float* when your avatar declares a different type than KittyTooth sends
+(fix the type in your Expression Parameters). *All parameters on this avatar* shows everything
+VRChat reports. Turn off *Only send what the avatar has* to always send everything.
+
+![OSC page: avatar preview](docs/screenshots/osc-avatar.png)
 
 ### HRtoVRChat preset (existing HRtoVRChat avatars / prefab)
 
@@ -252,6 +301,9 @@ port right next to the PC can suffer interference: try a USB 2 port or an extens
 * If you changed VRChat's OSC port (`--osc=` launch option), either keep *Use VRChat's port from
   OSCQuery* on or enter the port manually.
 * Running another heart rate app at the same time can overwrite the same parameters.
+* The **Avatar** section on the OSC page shows which parameters your avatar has. If one you
+  expect says *skipped*, its name doesn't match exactly (names are case sensitive); *avatar:
+  float* or similar means the type in your Expression Parameters is different.
 
 **Windows Firewall / antivirus.**
 KittyTooth only sends UDP to `127.0.0.1:9000` by default and its OSCQuery and overlay servers
@@ -283,6 +335,7 @@ you quit; sessions under 30 seconds aren't kept. Turn off *Save sessions* on the
 stop recording, and delete any session there. *Export CSV* writes a copy only where you choose,
 with the columns `timestamp` (UTC), `elapsed_s`, `bpm`, `raw`, `rr_ms`, `zone` and `alert`.
 KittyTooth is not a medical device, so treat the numbers as a helpful record, not a diagnosis.
+
 **How do I see my heart rate or alerts inside my headset?**
 Turn on *Settings → SteamVR* (PC VR through SteamVR only). If the status says *SteamVR not found*,
 SteamVR isn't installed; *SteamVR not running* means start it and KittyTooth connects by itself.
@@ -304,6 +357,7 @@ npm run dev                # UI only, in the browser with the simulated sensor
 cargo test --workspace     # Rust unit + integration tests (mock sensor → UDP listener)
 npm run check && npm run lint && npm test && npm run e2e
 npm run screenshots        # regenerate README screenshots
+npm run tauri build        # release build (installer on Windows, AppImage on Linux)
 ```
 
 Linux needs `libwebkit2gtk-4.1-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev`.

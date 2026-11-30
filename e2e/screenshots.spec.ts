@@ -52,6 +52,17 @@ test("screenshot osc log", async ({ page }) => {
   await page.screenshot({ path: `${OUT}/osc-log.png` });
 });
 
+test("screenshot osc avatar preview and triggers", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await page.goto("/#/osc");
+  await page.getByRole("button", { name: "Add trigger" }).click();
+  await page.getByRole("button", { name: "Add trigger" }).last().click();
+  await page.getByRole("radiogroup", { name: "Trigger 2 compares" }).getByRole("radio", { name: "zone" }).click();
+  await page.getByRole("heading", { name: "Avatar" }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(2200);
+  await page.screenshot({ path: `${OUT}/osc-avatar.png` });
+});
+
 test("screenshot source with fallback", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto("/#/source");

@@ -235,7 +235,11 @@ impl HeartRateBackend for BleBackend {
 
         if !p.is_connected().await.unwrap_or(false) {
             match tokio::time::timeout(CONNECT_TIMEOUT, p.connect()).await {
-                Err(_) => return Err(KtError::ConnectTimeout(name)),
+                Err(_) => {
+                    // The OS may still finish the abandoned attempt; don't leave that link open.
+                    let _ = tokio::time::timeout(Duration::from_secs(3), p.disconnect()).await;
+                    return Err(KtError::ConnectTimeout(name));
+                }
                 Ok(Err(e)) => return Err(map_error(&e, &name)),
                 Ok(Ok(())) => {}
             }
@@ -274,6 +278,10 @@ impl HeartRateBackend for BleBackend {
                 }
             }
 
+            // Subscribe to adapter events before spawning anything, so a failure here can't
+            // leave a notification task running with no session to stop it.
+            let mut central = adapter.events().await.map_err(|e| map_error(&e, &name))?;
+
             let tx = events.clone();
             let kind = crate::source::SourceKind::of_device(id);
             let notify_task = tokio::spawn(async move {
@@ -306,7 +314,6 @@ impl HeartRateBackend for BleBackend {
             // always end on Windows).
             let pid = p.id();
             let tx = events.clone();
-            let mut central = adapter.events().await.map_err(|e| map_error(&e, &name))?;
             let watch_task = tokio::spawn(async move {
                 while let Some(ev) = central.next().await {
                     match ev {

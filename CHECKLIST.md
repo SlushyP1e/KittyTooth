@@ -43,6 +43,12 @@ Each line of the spec, where it is implemented, and how it is verified.
 - [x] Names verified against upstream source with commits cited: DECISIONS.md "Upstream parameter names"
 - [x] Chatbox template, 2 s minimum, silent option: `osc/chatbox.rs`, `sender.rs` (`chatbox_respects_min_interval`, `chatbox_with_sound`); it `chatbox_template_and_min_interval`
 - [x] Disconnect: Connected=false once, hold last or send 0: it `disconnect_sends_connected_false_once_and_holds`, `disconnect_send_zero_mode`
+- [x] Disconnect frame is exactly each preset's connection flags: `presets.rs` (`disconnect_frame_is_the_connection_flags`); user Disconnect stops retrying until Connect, Forget clears the device: it `user_disconnect_stops_retrying_until_connect_and_forget_clears_device`
+- [x] Avatar-aware sending: reads the avatar's parameters from VRChat's OSCQuery `/avatar`, sends only those, fail-open: `osc/oscquery.rs` (`parse_avatar`, `fetch_avatar`; tests `parses_vrchat_avatar_tree`, `avatar_tree_edge_cases`), `engine.rs` (`fetch_avatar`, `target_messages`); it `avatar_filter_sends_only_the_avatars_parameters_and_triggers`, `everything_is_sent_when_the_avatar_is_unknown_or_the_filter_is_off` **(HW: real VRChat tree)**
+- [x] Triggers (bool at a BPM or zone, hysteresis, off on disconnect): `osc/triggers.rs` (unit tests); it `triggers_turn_off_on_disconnect`
+- [x] Live parameter preview (avatar match, type mismatch, zone, triggers): `engine.rs` (`preview`), `AvatarPanel.svelte`, `TriggerList.svelte`; e2e "OSC page previews the avatar's parameters and runs triggers"
+- [x] Every preset's values stay in VRChat's ranges (Int 0-255, Float -1..1) for every BPM: `presets.rs` (`every_preset_stays_in_vrchat_ranges`)
+- [x] Quit (including SIGTERM/SIGINT on Linux) sends Connected=false: `src-tauri/src/lib.rs` (`RunEvent::Exit`, `spawn_signal_handler`) **(HW on Windows)**
 
 ## UI and design
 - [x] Minimal, cute not childish, cat-ear heart motif; dark default, light theme, accent picker: `src/tokens.css`, `src/lib/theme.ts`, `Heart.svelte`, `Logo.svelte`; e2e "settings: theme, accent, diagnostics"; screenshots in `docs/screenshots`
@@ -53,7 +59,7 @@ Each line of the spec, where it is implemented, and how it is verified.
 - [x] Tray icon with live BPM, connect/disconnect, quit: `src-tauri/src/tray.rs`, `core/tray_icon.rs` **(HW)**
 - [x] Always-on-top mini window: `src-tauri/src/windows.rs`, `MiniView.svelte`; e2e "mini window shows BPM"
 - [x] OBS source at http://127.0.0.1:<port>/overlay, transparent: `core/overlay.rs`, `core/overlay.html`; it `overlay_serves_html_and_state`
-- [x] Keyboard accessible, visible focus, reduced motion, contrast, tabular numerals: `src/app.css`; e2e "keyboard navigation...", "respects reduced motion", "BPM text never shifts layout"; `theme.test.ts`
+- [x] Keyboard accessible, visible focus, reduced motion, contrast, tabular numerals: `src/app.css`; e2e "keyboard navigation...", "respects reduced motion", "BPM text never shifts layout"; `theme.test.ts` ("theme contrast": every text colour at least 4.5:1 on every background, both themes)
 - [x] Plain-language errors with fix, no stack traces: `core/error.rs` (`UserError`), `ErrorBanner.svelte`; e2e errors test
 
 ## Performance
@@ -111,7 +117,8 @@ Each line of the spec, where it is implemented, and how it is verified.
 2. Radio off / adapter missing / device held by another app messages from WinRT.
 3. Idle CPU and RAM, and backend latency on real BLE notifications.
 4. Tray icon rendering and menu; start with Windows; start minimized.
-5. VRChat OSCQuery discovery and avatar-change resend in a live VRChat session.
+5. VRChat OSCQuery discovery and avatar-change resend in a live VRChat session, and that the
+   avatar parameter list read from VRChat's `/avatar` matches the avatar (names, types).
 6. NSIS install/uninstall and the portable exe on a clean Windows 11 machine.
 7. Pulsoid and HypeRate against the live services with real accounts (token page, BRO-plan
    token, a real HypeRate device ID and key); how HypeRate reports bad keys/IDs is undocumented.

@@ -4,6 +4,7 @@ pub mod chatbox;
 pub mod oscquery;
 pub mod presets;
 pub mod sender;
+pub mod triggers;
 
 use serde::Serialize;
 
