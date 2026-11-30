@@ -269,7 +269,10 @@ linked from <https://developers.hyperate.io/>, whose live demo uses the same pro
   portable vs installed decision live in `kittytooth-core::update` with unit tests.
 * The release workflow builds with `tauri build` directly, not tauri-action, so the publish
   job writes `latest.json` itself from the `.sig` files. Signing is optional: without the
-  `TAURI_SIGNING_PRIVATE_KEY` secret the release still ships, minus the update files.
+  `TAURI_SIGNING_PRIVATE_KEY` secret the release still ships, minus the `.sig` files, and
+  `latest.json` is written with empty signatures. It is always published because a missing
+  one makes every copy's check fail (1.3.0 through 1.5.0 showed "Couldn't check for updates").
+  The app also treats a missing manifest (`ReleaseNotFound`) as up to date.
 * Portable copies are detected by the missing NSIS `uninstall.exe` next to the exe (Linux:
   no `$APPIMAGE`). They get a release page link, since a running exe can't replace itself.
   Until a real public key replaces the placeholder in `tauri.conf.json`, every copy behaves

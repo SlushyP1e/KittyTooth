@@ -117,19 +117,24 @@ jobs:
         run: |
           shopt -s nullglob
           cd dist
-          win=(*-setup.exe.sig)
-          lin=(*.AppImage.sig)
-          if [ ${#win[@]} -eq 0 ] && [ ${#lin[@]} -eq 0 ]; then
-            echo "::warning title=No latest.json::No signed update files were built (TAURI_SIGNING_PRIVATE_KEY missing), so installed copies won't see this release in the app. See docs/RELEASING.md."
-            exit 0
+          # Always written, even unsigned: without it every copy's update check 404s. Unsigned
+          # entries carry an empty signature, so the app can still say a new version exists and
+          # link to it, but nothing can install one (verification fails without a real key).
+          win=(*-setup.exe)
+          lin=(*.AppImage)
+          if [ ! -f "${win[0]}.sig" ] && [ ! -f "${lin[0]}.sig" ]; then
+            echo "::warning title=Unsigned update manifest::TAURI_SIGNING_PRIVATE_KEY is not set, so latest.json has no signatures. Copies will see this release but must download it by hand. See docs/RELEASING.md."
           fi
           if jq -e '.plugins.updater.pubkey | startswith("REPLACE_WITH_PUBLIC_KEY")' ../src-tauri/tauri.conf.json > /dev/null; then
             echo "::warning title=Updater public key not set::tauri.conf.json still has the placeholder public key, so copies built from this release can't install future updates. See docs/RELEASING.md."
           fi
           base="https://github.com/${{ github.repository }}/releases/download/$GITHUB_REF_NAME"
           platforms='{}'
-          add() { # add <platform key> <signature file>
-            platforms=$(jq --arg k "$1" --arg sig "$(cat "$2")" --arg url "$base/${2%.sig}"               '. + {($k): {signature: $sig, url: $url}}' <<< "$platforms")
+          add() { # add <platform key> <bundle file>
+            sig=""
+            [ -f "$2.sig" ] && sig=$(cat "$2.sig")
+            platforms=$(jq --arg k "$1" --arg sig "$sig" --arg url "$base/$2" \
+              '. + {($k): {signature: $sig, url: $url}}' <<< "$platforms")
           }
           [ ${#win[@]} -gt 0 ] && add windows-x86_64 "${win[0]}"
           [ ${#lin[@]} -gt 0 ] && add linux-x86_64 "${lin[0]}"

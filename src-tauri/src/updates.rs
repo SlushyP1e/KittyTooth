@@ -87,7 +87,16 @@ pub async fn check_update(
         .version_comparator(|current, remote| update::is_newer(&current, &remote.version))
         .build()
         .map_err(check_failed)?;
-    let found = updater.check().await.map_err(check_failed)?;
+    let found = match updater.check().await {
+        Ok(found) => found,
+        // GitHub answered but the latest release has no latest.json (a 404). That's a
+        // release-side gap, not something the user can fix, so report "up to date".
+        Err(tauri_plugin_updater::Error::ReleaseNotFound) => {
+            tracing::warn!("latest release has no latest.json; treating as up to date");
+            None
+        }
+        Err(e) => return Err(check_failed(e)),
+    };
     let kind = install_kind(&app);
     let info = found.as_ref().map(|u| {
         UpdateInfo::new(

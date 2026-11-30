@@ -39,9 +39,11 @@ Update files are signed with a minisign key. The public half lives in `tauri.con
 private half lives only in GitHub secrets and in your own backup. **Never commit the private
 key.**
 
-Until this is done, releases still build and publish normally. The workflow prints a warning
-and skips the `.sig` files and `latest.json`, and the app treats every copy like the portable
-one (it links to the release page instead of installing).
+Until this is done, releases still build and publish normally. The workflow prints a warning,
+skips the `.sig` files and writes `latest.json` with empty signatures, so every copy still
+sees the new version, but the app treats it like the portable one (it links to the release
+page instead of installing). A release with no `latest.json` at all makes the update check
+404; the app reports that as up to date.
 
 1. **Generate the key pair** (PowerShell, in the repo folder):
 
