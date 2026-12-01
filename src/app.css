@@ -499,3 +499,9 @@ input:disabled {
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
 }
+
+/* Settings search matches (CSS Custom Highlight API; ignored where unsupported). */
+::highlight(kt-search) {
+  background-color: var(--pink-soft);
+  color: var(--pink);
+}

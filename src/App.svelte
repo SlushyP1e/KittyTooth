@@ -288,7 +288,7 @@
               {:else if view === "history"}
                 <HistoryView />
               {:else if view === "settings"}
-                <SettingsView />
+                <SettingsView {navigate} />
               {/if}
               </div>
             {/key}
