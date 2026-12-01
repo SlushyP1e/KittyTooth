@@ -372,14 +372,14 @@ pub fn overlay_transform(cfg: &SteamVrConfig) -> Matrix34 {
         _ => 0.16,
     };
     // Face normal: out of the back of the wrist, or of the palm side for "inside".
-    let n = if cfg.wrist_side == "inside" {
-        [-s, 0.0, 0.0]
-    } else {
-        [s, 0.0, 0.0]
-    };
+    let inside = cfg.wrist_side == "inside";
+    let n = if inside { [-s, 0.0, 0.0] } else { [s, 0.0, 0.0] };
     // Text runs along the arm towards the hand on the left, towards the elbow on the right
-    // (left to right as you look at it either way); "up" is then n x x.
-    let x = [0.0, 0.0, s];
+    // (left to right as you look at it either way); "up" is then n x x. On the inside of the
+    // wrist you turn your arm the other way to look, so the card is turned 180 degrees: the text
+    // runs the other way and "up" stays on the same side of the arm as on the outside.
+    let dir = if inside { -s } else { s };
+    let x = [0.0, 0.0, dir];
     let y = cross(n, x);
     let p = [n[0] * WRIST_RADIUS, 0.0, along];
     let pitch = rot_x(FOREARM_PITCH, [0.0; 3]);
@@ -762,6 +762,45 @@ mod tests {
         assert!(r[0][3] > 0.0 && r[0][2] > 0.9);
         let li = overlay_transform(&cfg("left_wrist", "inside", "normal"));
         assert!(li[0][2] > 0.9);
+        // Inside is the outside card moved to the palm side and turned 180 degrees (it showed
+        // upside down before): the text runs the other way, its "up" stays on the same side of
+        // the arm, and it faces the opposite way. Same on both hands.
+        for hand in ["left_wrist", "right_wrist"] {
+            let o = overlay_transform(&cfg(hand, "outside", "normal"));
+            let i = overlay_transform(&cfg(hand, "inside", "normal"));
+            for r in 0..3 {
+                assert!(
+                    (i[r][0] + o[r][0]).abs() < 1e-5,
+                    "{hand}: text runs the other way"
+                );
+                assert!(
+                    (i[r][1] - o[r][1]).abs() < 1e-5,
+                    "{hand}: up stays on the same side"
+                );
+                assert!((i[r][2] + o[r][2]).abs() < 1e-5, "{hand}: faces the palm side");
+            }
+        }
+        // Left and right are mirror images (across the YZ plane) for both faces.
+        for side in ["outside", "inside"] {
+            let l = overlay_transform(&cfg("left_wrist", side, "normal"));
+            let r = overlay_transform(&cfg("right_wrist", side, "normal"));
+            // Mirroring X flips the X row of the position and normal, and the text direction
+            // flips with the hand while "up" stays.
+            assert!(
+                (l[0][3] + r[0][3]).abs() < 1e-5 && (l[2][3] - r[2][3]).abs() < 1e-5,
+                "{side}"
+            );
+            assert!((l[0][2] + r[0][2]).abs() < 1e-5, "{side}: normals mirror");
+            for row in 0..3 {
+                assert!(
+                    (l[row][1] - r[row][1]).abs() < 1e-5,
+                    "{side}: same up on both hands"
+                );
+            }
+        }
+        // The HUD card stands upright, a little below eye level, facing you (+Z towards the eye).
+        let hud = overlay_transform(&cfg("hud", "outside", "normal"));
+        assert!(hud[1][1] > 0.9 && hud[2][2] > 0.9 && hud[1][3] < 0.0 && hud[2][3] < -0.5);
         // Further up the arm.
         let far = overlay_transform(&cfg("left_wrist", "outside", "far"));
         assert!(far[2][3] > l[2][3]);
