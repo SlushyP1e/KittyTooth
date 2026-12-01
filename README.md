@@ -178,7 +178,7 @@ synced* if only you need them, *synced* if others should see them):
 | `KittyTooth/Connected` | Bool | | Hide the display when there is no live reading |
 | `KittyTooth/Zone` | Int | 0-5 | Change colors by training zone |
 | `KittyTooth/Alert` | Int | 0-2 | Flash, tint or show an icon on a heart rate alert (0 none, 1 high, 2 low), so you see it in VR |
-| `KittyTooth/HRV` | Float | 0-1 | RMSSD, 0-200 ms mapped to 0-1 (0 when the sensor sends no beat intervals) |
+| `KittyTooth/HRV` | Float | 0-1 | RMSSD, 0-200 ms mapped to 0-1 (estimated from heart rate when the sensor sends no beat intervals) |
 | `KittyTooth/Battery` | Float | 0-1 | Sensor battery, only sent when the sensor reports it |
 
 All parameters live under `/avatar/parameters/`. Every type and range is the same in every
@@ -317,11 +317,19 @@ app* for private networks, and make sure both devices are on the same network.
 Yes, if the Quest runs VRChat with OSC enabled: add a target with the Quest's IP address and
 port 9000.
 
-**HRV says "this sensor doesn't send beat intervals".**
+**HRV says "estimate" (or "this sensor doesn't send beat intervals").**
 HRV is worked out from the time between beats (RR intervals). Garmin watches (Fenix, Forerunner,
-Venu...) and many optical bands don't send those over Bluetooth, only the BPM. Use the watch's
-ANT+ broadcast with a USB ANT+ stick instead (ANT+ includes beat timing), or a chest strap such as
-a Polar H10.
+Venu...) and many optical bands don't send those over Bluetooth, only the BPM. Then KittyTooth
+estimates HRV from your heart rate for your avatar (HRV falls as heart rate rises) and labels it
+*estimate*; it isn't a measurement and isn't saved to History (turn it off under Settings →
+Heart rate). For measured HRV, use the watch's ANT+ broadcast with a USB ANT+ stick (ANT+
+includes beat timing) or a chest strap such as a Polar H10.
+
+**Is the heartbeat on my avatar real?**
+With any real sensor it is worked out from your data, never a canned animation. The Live page
+says how: *beats from sensor* follows the real gap between your beats as the sensor reports it
+(about a second behind); *beats from bpm* spaces beats evenly from your live heart rate, for
+sources that send only BPM. Only the demo sensor and *Send test sweep* are simulated.
 
 **Who sees heart rate alerts?**
 Only you, unless you turn on *Show in VRChat chatbox*: then the alert text appears above your

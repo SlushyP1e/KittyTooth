@@ -148,10 +148,21 @@ impl Default for FallbackConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProcessingConfig {
     pub smoothing: Smoothing,
+    /// Estimate HRV from heart rate for avatars when the source sends no beat intervals.
+    pub estimate_hrv: bool,
+}
+
+impl Default for ProcessingConfig {
+    fn default() -> Self {
+        Self {
+            smoothing: Smoothing::default(),
+            estimate_hrv: true,
+        }
+    }
 }
 
 /// OSC parameter preset.

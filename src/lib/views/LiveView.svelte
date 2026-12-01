@@ -28,7 +28,9 @@
           ? `Waiting for ${s.target.name}`
           : "No sensor connected",
   );
-  const missing = $derived(missingFeatures(s.capabilities));
+  // While HRV is estimated from heart rate it isn't "missing"; the HRV box says it's an estimate.
+  const hrvEstimated = $derived(live && s.hrv_estimate_ms != null);
+  const missing = $derived(missingFeatures(s.capabilities).filter((f) => !(hrvEstimated && f === "hrv")));
 
   // Derived so the timer isn't restarted by every unrelated snapshot.
   const retrying = $derived(!!s.retry_at_ms);
@@ -96,6 +98,16 @@
         {#if s.battery != null}<span class="tag {s.battery <= 15 ? 'err' : 'neutral'}">{s.battery}% battery</span>{/if}
         {#if s.device && s.contact === "detected"}<span class="tag neutral">contact ok</span>{/if}
         {#if s.device && s.contact === "not_detected"}<span class="tag warn">no skin contact</span>{/if}
+        {#if live && !s.test_sweep && app.beatSource}
+          <span
+            class="tag neutral"
+            data-testid="beat-source"
+            title={app.beatSource === "rr"
+              ? "Each beat follows the real gap between your heartbeats, as the sensor reports it (about a second behind)."
+              : "This source sends only your heart rate, so beats are spaced evenly from your live BPM."}
+            >{app.beatSource === "rr" ? "beats from sensor" : "beats from bpm"}</span
+          >
+        {/if}
       </div>
       {#if missing.length && (s.device || s.sources.length)}
         <p class="mono small muted">{missing.join(", ")} not available from this source</p>
@@ -157,13 +169,27 @@
       <dt class="mono">hrv (rmssd)</dt>
       {#if s.capabilities.rr}
         <dd><span class="val tabular">{live ? formatMs(s.hrv_ms) : "--"}</span><span class="mono u">ms</span></dd>
+      {:else if hrvEstimated}
+        <dd title="Estimated from your heart rate, because this source sends no beat intervals. Sent to your avatar's HRV parameter; not a measurement and not saved to History.">
+          <span class="val tabular est">&asymp;{s.hrv_estimate_ms}</span><span class="mono u">ms</span><span
+            class="tag neutral esttag">estimate</span
+          >
+        </dd>
+        {#if (s.live_source ?? s.source) === "ble"}
+          <p class="mono anthint">
+            Garmin watch? <button class="link" onclick={() => navigate("source")}>Use ANT+</button> for measured HRV
+          </p>
+        {/if}
       {:else}
         <dd class="na">
-          <span class="mono"
-            >{(s.live_source ?? s.source) === "ble"
-              ? "this sensor doesn't send beat intervals"
-              : "not available from this source"}</span
-          >
+          {#if (s.live_source ?? s.source) === "ble"}
+            <span class="mono">this sensor doesn't send beat intervals</span>
+            <span class="mono hint"
+              >Garmin watch? <button class="link" onclick={() => navigate("source")}>Use ANT+</button> for HRV</span
+            >
+          {:else}
+            <span class="mono">not available from this source</span>
+          {/if}
         </dd>
       {/if}
     </div>
@@ -242,10 +268,40 @@
   }
   .na {
     display: flex;
-    align-items: flex-end;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: 2px;
     min-height: 40px;
     font-size: 11.5px;
     color: var(--muted);
+  }
+  .na .hint,
+  .anthint {
+    color: var(--dim);
+  }
+  .anthint {
+    margin: 2px 0 0;
+    font-size: 11px;
+  }
+  .val.est {
+    color: var(--body);
+  }
+  .esttag {
+    height: 18px;
+    font-size: 10.5px;
+    align-self: center;
+  }
+  .link {
+    appearance: none;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--pink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
   }
   .stats {
     display: grid;

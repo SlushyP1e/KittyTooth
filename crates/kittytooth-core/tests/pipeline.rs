@@ -1194,3 +1194,50 @@ async fn everything_is_sent_when_the_avatar_is_unknown_or_the_filter_is_off() {
     assert!(!h.osc_preview().await.unwrap().targets[0].filtering);
     h.shutdown().await;
 }
+
+/// A sensor that sends only BPM (no beat intervals) gets an HRV estimate from its heart rate on
+/// the avatar's HRV parameter, labelled as an estimate in the snapshot; off sends 0 as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hrv_is_estimated_for_sensors_without_beat_intervals() {
+    let bpm_only = || {
+        (0..400)
+            .flat_map(|_| [MockStep::hr(100), MockStep::wait_ms(50)])
+            .collect::<Vec<_>>()
+    };
+    let hrv = format!("{KT}HRV");
+    // 100 bpm -> about 12.3 ms -> 0.062 on the 0..1 (0-200 ms) parameter.
+    let l = Listener::new().await;
+    let (h, _) = start(
+        base_config(vec![target("t", l.port, Preset::KittyTooth)]),
+        bpm_only(),
+    );
+    assert!(
+        l.wait_for(
+            Duration::from_secs(5),
+            |l| matches!(l.last(&hrv), Some(OscType::Float(v)) if v > 0.055 && v < 0.07)
+        )
+        .await,
+        "estimated HRV reaches the avatar: {:?}",
+        l.last(&hrv)
+    );
+    // The snapshot (what the UI shows) catches up on the next engine tick.
+    assert!(until_snap(&h, Duration::from_secs(2), |s| s.hrv_estimate_ms == Some(12.0)).await);
+    let s = h.snapshot();
+    assert_eq!(s.hrv_ms, None, "nothing measured");
+    assert!(!s.capabilities.rr);
+    h.shutdown().await;
+
+    let l = Listener::new().await;
+    let mut cfg = base_config(vec![target("t", l.port, Preset::KittyTooth)]);
+    cfg.processing.estimate_hrv = false;
+    let (h, _) = start(cfg, bpm_only());
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| l.last(&format!("{KT}HR"))
+            == Some(OscType::Int(100)))
+            .await
+    );
+    tokio::time::sleep(Duration::from_millis(1500)).await; // past the 15 packets that show "no RR"
+    assert_eq!(l.last(&hrv), Some(OscType::Float(0.0)));
+    assert_eq!(h.snapshot().hrv_estimate_ms, None);
+    h.shutdown().await;
+}

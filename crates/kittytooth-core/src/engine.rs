@@ -120,6 +120,9 @@ pub struct Snapshot {
     pub contact: SensorContact,
     pub stats: SessionStats,
     pub hrv_ms: Option<f64>,
+    /// HRV estimated from heart rate (whole ms) while the source sends no beat intervals and
+    /// the estimate is on. Sent to avatars in place of HRV; never saved to history.
+    pub hrv_estimate_ms: Option<f64>,
     pub zone: u8,
     pub max_hr: u16,
     pub energy_kj: Option<u16>,
@@ -1020,7 +1023,33 @@ impl Engine {
                 self.snap.hrv_ms = hrv;
                 self.dirty = true;
             }
+            let est = self.hrv_estimate().map(f64::round);
+            if est != self.snap.hrv_estimate_ms {
+                self.snap.hrv_estimate_ms = est;
+                self.dirty = true;
+            }
         }
+    }
+
+    /// The live source sends no beat intervals (by design, or a sensor that has shown it doesn't).
+    fn live_lacks_rr(&self) -> bool {
+        let live = &self.slots[self.live];
+        let caps = live
+            .source
+            .as_ref()
+            .map(|s| s.capabilities())
+            .unwrap_or_else(|| self.config.source.active.capabilities());
+        !caps.rr || live.lacks_rr()
+    }
+
+    /// HRV estimated from the 10 s average heart rate, when the live source sends no beat
+    /// intervals and the estimate is turned on.
+    fn hrv_estimate(&self) -> Option<f64> {
+        if !self.config.processing.estimate_hrv || !self.live_lacks_rr() || self.recent.is_empty() {
+            return None;
+        }
+        let avg = self.recent.iter().map(|(_, v)| *v as f64).sum::<f64>() / self.recent.len() as f64;
+        Some(crate::processing::estimate_rmssd(avg))
     }
 
     // ---------- commands ----------
@@ -1712,7 +1741,8 @@ impl Engine {
             hr_raw: self.snap.raw_bpm.unwrap_or(0),
             max_hr: self.config.zones.max_hr(),
             zone: self.config.zones.zone(hr),
-            hrv_ms: self.processor.hrv_ms(now),
+            // Measured HRV when there is any, else the estimate (sources without beat intervals).
+            hrv_ms: self.processor.hrv_ms(now).or_else(|| self.hrv_estimate()),
             battery: self.slots[self.live].battery,
             beat_toggle: self.beat_toggle,
             beat_pulse: self.beat_pulse,
