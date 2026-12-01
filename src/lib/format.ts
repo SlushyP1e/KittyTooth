@@ -277,3 +277,13 @@ export function paramStatus(p: PreviewParam): { label: string; tone: Tone; title
   }
   return { label: "sent", tone: "neutral", title: "Sent (the avatar is unknown, or this target isn't VRChat)." };
 }
+
+/** How often readings arrive: "250 ms" below a second, else "1.0 s". */
+export function formatInterval(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** KittyTooth's own processing time per reading (microseconds), for people. */
+export function formatLatency(us: number): string {
+  return us < 1000 ? "<1 ms" : `${Math.round(us / 1000)} ms`;
+}

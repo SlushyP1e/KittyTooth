@@ -1241,3 +1241,22 @@ async fn hrv_is_estimated_for_sensors_without_beat_intervals() {
     assert_eq!(h.snapshot().hrv_estimate_ms, None);
     h.shutdown().await;
 }
+
+/// The snapshot reports how often the source delivers a new reading.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn update_interval_reports_the_sources_pace() {
+    let l = Listener::new().await;
+    let (h, _) = start(
+        base_config(vec![target("t", l.port, Preset::KittyTooth)]),
+        steady(200, 70, 857.0, 200),
+    );
+    assert!(
+        until_snap(&h, Duration::from_secs(5), |s| s
+            .update_interval_ms
+            .is_some_and(|ms| (190..=260).contains(&ms)))
+        .await,
+        "{:?}",
+        h.snapshot().update_interval_ms
+    );
+    h.shutdown().await;
+}

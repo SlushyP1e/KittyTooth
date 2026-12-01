@@ -181,6 +181,8 @@ export interface Snapshot {
   energy_kj: number | null;
   battery: number | null;
   last_packet_ms: number | null;
+  /** Median gap between the live source's recent readings, ms (null until a few arrived). */
+  update_interval_ms: number | null;
   adapter: AdapterState;
   error: UserError | null;
   scan_error: UserError | null;

@@ -128,6 +128,9 @@ pub struct Snapshot {
     pub energy_kj: Option<u16>,
     pub battery: Option<u8>,
     pub last_packet_ms: Option<u64>,
+    /// How often the live source delivers a new reading: the median gap between its recent valid
+    /// readings, in ms (rounded to 10). `None` until a few readings have arrived.
+    pub update_interval_ms: Option<u32>,
     pub adapter: AdapterState,
     pub error: Option<UserError>,
     /// Last scan failure (adapter problems are reported via `adapter`).
@@ -2463,6 +2466,7 @@ impl Engine {
             live.device.clone(),
             live.battery,
         );
+        let update_interval_ms = median_gap(&live.gaps).map(|g| (g.as_millis() as u32).div_ceil(10) * 10);
         let snap = &mut self.snap;
         let mut changed = false;
         macro_rules! set {
@@ -2480,6 +2484,7 @@ impl Engine {
         set!(device, device);
         set!(error, error);
         set!(battery, battery);
+        set!(update_interval_ms, update_interval_ms);
         set!(source, active);
         set!(live_source, live_kind);
         set!(fallback_active, fallback_active);
@@ -2563,6 +2568,16 @@ pub fn learned_stale(gaps: &VecDeque<Duration>, base: Duration) -> Duration {
 }
 
 /// Test sweep: 60 → 180 → 60 bpm over [`SWEEP_LEN`].
+/// The typical gap between readings: the median of the recent gaps (needs 3).
+pub fn median_gap(gaps: &VecDeque<Duration>) -> Option<Duration> {
+    if gaps.len() < 3 {
+        return None;
+    }
+    let mut v: Vec<Duration> = gaps.iter().copied().collect();
+    v.sort_unstable();
+    Some(v[v.len() / 2])
+}
+
 pub fn sweep_bpm(elapsed: Duration) -> f32 {
     let x = (elapsed.as_secs_f32() / SWEEP_LEN.as_secs_f32()).clamp(0.0, 1.0);
     let tri = 1.0 - (2.0 * x - 1.0).abs();
@@ -2594,6 +2609,25 @@ mod tests {
         );
         // Never more than a minute.
         assert_eq!(learned_stale(&gaps(&[50, 55, 58]), base), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn median_gap_is_the_typical_pace() {
+        let gaps = |v: &[u64]| {
+            v.iter()
+                .map(|&ms| Duration::from_millis(ms))
+                .collect::<VecDeque<_>>()
+        };
+        assert_eq!(median_gap(&gaps(&[1000, 1000])), None, "needs a few readings");
+        assert_eq!(
+            median_gap(&gaps(&[980, 1020, 1000])),
+            Some(Duration::from_millis(1000))
+        );
+        // One long gap (a dropout) doesn't change the typical pace.
+        assert_eq!(
+            median_gap(&gaps(&[1000, 1010, 9000, 990, 1000])),
+            Some(Duration::from_millis(1000))
+        );
     }
 
     #[test]

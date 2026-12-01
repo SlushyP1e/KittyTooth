@@ -6,7 +6,15 @@
   import ZoneBand from "../components/ZoneBand.svelte";
   import Choice from "../components/Choice.svelte";
   import ErrorBanner from "../components/ErrorBanner.svelte";
-  import { connectionStatus, formatBpm, formatMs, missingFeatures, SOURCE_INFO } from "../format";
+  import {
+    connectionStatus,
+    formatBpm,
+    formatInterval,
+    formatLatency,
+    formatMs,
+    missingFeatures,
+    SOURCE_INFO,
+  } from "../format";
   import type { GraphRange } from "../types";
 
   let { navigate }: { navigate: (v: string) => void } = $props();
@@ -111,6 +119,17 @@
       </div>
       {#if missing.length && (s.device || s.sources.length)}
         <p class="mono small muted">{missing.join(", ")} not available from this source</p>
+      {/if}
+      {#if live && !s.test_sweep && s.update_interval_ms}
+        <p
+          class="mono small muted"
+          data-testid="response-rate"
+          title="How often your source sends a new heart rate (typical gap between recent readings), and how long KittyTooth takes to pass each one on to VRChat."
+        >
+          new reading every {formatInterval(s.update_interval_ms)}{s.latency.samples
+            ? ` · ${formatLatency(s.latency.avg_us)} to VRChat`
+            : ""}
+        </p>
       {/if}
       {#if smoothingOn && live && s.raw_bpm != null}
         <p class="mono small muted">raw {s.raw_bpm} bpm</p>

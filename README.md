@@ -46,7 +46,9 @@ has its own richer parameter set, a VRChat chatbox mode, a beat-synced heart, an
   back-off (1, 2, 4, 8, 10 s...) until you press Disconnect, detects stale data.
 * **Clean data**: rejects impossible values and one-off spikes, optional smoothing, session
   min/avg/max, HRV (RMSSD, 30 s), heart rate zones.
-* **Real heartbeats**: beat events follow the sensor's RR intervals (or BPM if it has none).
+* **Real heartbeats**: beat events follow the sensor's RR intervals (or BPM if it has none); the
+  Live page says which (*beats from sensor* / *beats from bpm*) and how often new readings
+  arrive (*new reading every 1.0 s · <1 ms to VRChat*).
 * **OSC presets**: KittyTooth, HRtoVRChat compatible, VRCOSC compatible, or fully custom.
   Multiple targets, OSCQuery discovery of VRChat, keepalive, strict 20 msg/s cap per target.
 * **Avatar-aware**: reads your current avatar's parameters from VRChat over OSCQuery and only

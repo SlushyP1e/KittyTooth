@@ -365,6 +365,7 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
           ? Math.round(Math.min(120, Math.max(3, 42 * Math.exp(-0.035 * (smooth - 65)))))
           : null,
       last_packet_ms: Date.now(),
+      update_interval_ms: snap.packets >= 3 ? Math.ceil(sampleMs / 10) * 10 : null,
       packets: snap.packets + 1,
       energy_kj: snap.device?.id === "demo:strap" ? Math.round(vt * 1.7) : null,
       latency: {

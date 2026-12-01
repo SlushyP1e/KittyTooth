@@ -55,6 +55,8 @@ test("live screen shows BPM, beat-synced heart and a painted graph", async ({ pa
 test("live screen says whether beats follow the sensor or the BPM", async ({ page }) => {
   await page.goto("/#/live");
   await expect(page.getByTestId("beat-source")).toHaveText("beats from sensor");
+  // Response rate: how often readings arrive and how fast they go out.
+  await expect(page.getByTestId("response-rate")).toContainText(/new reading every 1\.0 s · <1 ms to VRChat/);
   // The demo watch sends only BPM, like a Garmin in broadcast mode.
   await page.goto("/#/devices");
   await page.getByRole("button", { name: "Connect to KittyTooth Demo Watch" }).click();

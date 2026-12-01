@@ -118,6 +118,7 @@ export function emptySnapshot(): Snapshot {
     energy_kj: null,
     battery: null,
     last_packet_ms: null,
+    update_interval_ms: null,
     adapter: "unknown",
     error: null,
     scan_error: null,
