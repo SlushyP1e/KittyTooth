@@ -12,6 +12,22 @@ pub const MAX_VALID_BPM: u16 = 250;
 /// Rolling window for RMSSD.
 pub const HRV_WINDOW: Duration = Duration::from_secs(30);
 
+/// Estimated RMSSD (ms) at 65 bpm, a typical resting adult value.
+const HRV_EST_AT_65: f64 = 42.0;
+/// How fast the estimate falls per bpm (exponential: halves about every 20 bpm).
+const HRV_EST_SLOPE: f64 = 0.035;
+
+/// HRV (RMSSD, ms) estimated from heart rate alone, for sources that send no beat intervals.
+///
+/// Real HRV needs the gap between individual beats, which a BPM stream no longer has. What is
+/// left is the strong, well-known link between the two: HRV is high at rest and falls
+/// steeply as heart rate rises, to a few ms in hard exercise. This follows that curve
+/// (about 70 ms at 50 bpm, 42 at 65, 12 at 100, 3 from 150 up). It is an estimate for avatars,
+/// not a measurement: it is never shown as measured HRV or saved to history.
+pub fn estimate_rmssd(bpm: f64) -> f64 {
+    (HRV_EST_AT_65 * (-HRV_EST_SLOPE * (bpm - 65.0)).exp()).clamp(3.0, 120.0)
+}
+
 /// Exponential moving average strength.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -705,5 +721,21 @@ mod tests {
         p.on_reconnect();
         assert_eq!(p.stats().samples, 1);
         assert_eq!(p.smoothed(), None);
+    }
+
+    #[test]
+    fn hrv_estimate_follows_heart_rate() {
+        assert!((estimate_rmssd(65.0) - 42.0).abs() < 1e-9);
+        assert!((estimate_rmssd(100.0) - 12.3).abs() < 0.1);
+        assert!(estimate_rmssd(50.0) > 65.0 && estimate_rmssd(50.0) < 75.0);
+        assert_eq!(estimate_rmssd(180.0), 3.0, "floored in hard exercise");
+        assert_eq!(estimate_rmssd(25.0), 120.0, "capped");
+        // Always falls as heart rate rises.
+        let mut prev = f64::MAX;
+        for bpm in 25..=250 {
+            let e = estimate_rmssd(bpm as f64);
+            assert!(e <= prev, "{bpm}");
+            prev = e;
+        }
     }
 }

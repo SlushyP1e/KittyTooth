@@ -2,6 +2,7 @@ import type { Backend, Unlisten } from "../api/backend";
 import { toUserError } from "../api/backend";
 import { defaultConfig, emptySnapshot } from "../defaults";
 import type {
+  BeatSource,
   AppInfo,
   Config,
   DiscoveredDevice,
@@ -39,6 +40,8 @@ export class AppStore {
   /** Increments on every beat; components react to it. */
   beatCount = $state(0);
   beatInterval = $state(800);
+  /** How the latest beat was timed (null before the first beat). */
+  beatSource = $state<BeatSource | null>(null);
   historyVersion = $state(0);
   readonly history = new HistoryBuffer();
 
@@ -78,6 +81,7 @@ export class AppStore {
       }),
       await backend.on("beat", (b) => {
         this.beatInterval = b.interval_ms;
+        if (b.source) this.beatSource = b.source;
         this.beatCount++;
       }),
       await backend.on("alert", (a) => {

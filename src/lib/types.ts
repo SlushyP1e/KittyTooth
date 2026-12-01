@@ -174,11 +174,15 @@ export interface Snapshot {
   contact: SensorContact;
   stats: SessionStats;
   hrv_ms: number | null;
+  /** HRV estimated from heart rate (source sends no beat intervals); for avatars, not saved. */
+  hrv_estimate_ms: number | null;
   zone: number;
   max_hr: number;
   energy_kj: number | null;
   battery: number | null;
   last_packet_ms: number | null;
+  /** Median gap between the live source's recent readings, ms (null until a few arrived). */
+  update_interval_ms: number | null;
   adapter: AdapterState;
   error: UserError | null;
   scan_error: UserError | null;
@@ -440,7 +444,11 @@ export interface Config {
     osc_input: { port: number; address: string; lan: boolean };
     fallback: { enabled: boolean; backup: SourceKind; after_secs: number };
   };
-  processing: { smoothing: Smoothing };
+  processing: {
+    smoothing: Smoothing;
+    /** Estimate HRV from heart rate for avatars when the source sends no beat intervals. */
+    estimate_hrv: boolean;
+  };
   zones: { age: number | null; manual_max_hr: number; thresholds: [number, number, number, number, number] };
   alerts: AlertConfig;
   history: HistoryConfig;
@@ -525,8 +533,12 @@ export interface ConfigResult {
   info: AppInfo;
 }
 
+/** Where a beat's timing came from: the sensor's beat intervals, or evenly spaced from BPM. */
+export type BeatSource = "rr" | "bpm";
+
 export interface BeatEvent {
   interval_ms: number;
+  source?: BeatSource;
   test: boolean;
 }
 

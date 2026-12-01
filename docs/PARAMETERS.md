@@ -30,8 +30,12 @@ messages (no bundles) to each enabled target (default `127.0.0.1:9000`).
 * Every heart rate source (Bluetooth, Pulsoid, HypeRate, OSC input, demo) drives the same
   parameters. With fallback on, the parameters follow whichever source is live; switching
   doesn't send a disconnect unless neither source has data.
-* Data a source can't provide: **Battery** is not sent at all; **HRV** is sent as 0 (Pulsoid,
-  HypeRate and OSC input carry no RR intervals). Beats are timed from BPM for those sources.
+* Data a source can't provide: **Battery** is not sent at all. **HRV** needs beat intervals; for
+  sources without them (Pulsoid, HypeRate, OSC input, Bluetooth watches in broadcast mode) it is
+  **estimated from heart rate** (Settings → Heart rate → *Estimate HRV for avatars*, on by
+  default; off sends 0). The estimate follows how HRV falls as heart rate rises: about 70 ms at
+  50 bpm, 42 at 65, 12 at 100, 3 from 150 up. It is never saved to History. Beats are timed from
+  BPM for those sources; the Live page shows *beats from sensor* or *beats from bpm*.
 
 ## 1. KittyTooth (native)
 
@@ -49,7 +53,7 @@ Prefix: `/avatar/parameters/KittyTooth/`
 | `/avatar/parameters/KittyTooth/Beat` | bool | | Toggles on every heartbeat |
 | `/avatar/parameters/KittyTooth/BeatPulse` | bool | | `true` for 100 ms on every heartbeat |
 | `/avatar/parameters/KittyTooth/Zone` | int | 0-5 | Heart rate zone (0 = below zone 1) |
-| `/avatar/parameters/KittyTooth/HRV` | float | 0..1 | RMSSD over 30 s, 0-200 ms mapped to 0..1 (0 when unavailable) |
+| `/avatar/parameters/KittyTooth/HRV` | float | 0..1 | RMSSD over 30 s, 0-200 ms mapped to 0..1 (estimated from heart rate when the source sends no beat intervals) |
 | `/avatar/parameters/KittyTooth/Battery` | float | 0..1 | Sensor battery (only sent if the sensor reports it) |
 | `/avatar/parameters/KittyTooth/Alert` | int | 0-2 | Heart rate alert: 0 none, 1 high, 2 low (Settings → Alerts; *Test alert* sends 1 for 8 s) |
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   clampInt,
+  formatInterval,
+  formatLatency,
   formatOscValue,
   paramStatus,
   connectionStatus,
@@ -160,5 +162,15 @@ describe("avatar preview", () => {
     expect(paramStatus({ ...base, value: v, on_avatar: false, sent: false }).label).toBe("skipped");
     expect(paramStatus({ ...base, value: v, on_avatar: false, sent: true }).tone).toBe("warn");
     expect(paramStatus({ ...base, value: v, on_avatar: null, sent: true }).label).toBe("sent");
+  });
+});
+
+describe("response rate", () => {
+  it("formats the reading interval and latency", () => {
+    expect(formatInterval(250)).toBe("250 ms");
+    expect(formatInterval(1000)).toBe("1.0 s");
+    expect(formatInterval(5240)).toBe("5.2 s");
+    expect(formatLatency(420)).toBe("<1 ms");
+    expect(formatLatency(2600)).toBe("3 ms");
   });
 });

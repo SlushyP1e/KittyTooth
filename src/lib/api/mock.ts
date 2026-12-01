@@ -317,7 +317,9 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
     beatTimer = later(interval, () => {
       beatToggle = !beatToggle;
       rrWindow.push({ t: Date.now(), rr: interval });
-      emit("beat", { interval_ms: Math.round(interval), test: snap.test_sweep });
+      // Like the engine: sensors with beat intervals give "rr" timing, BPM-only ones "bpm".
+      const source = snap.capabilities.rr && snap.device?.id !== "demo:watch" ? "rr" : "bpm";
+      emit("beat", { interval_ms: Math.round(interval), source, test: snap.test_sweep });
       pushLog("/avatar/parameters/KittyTooth/Beat", String(beatToggle), "bool", snap.test_sweep);
       pushLog("/avatar/parameters/KittyTooth/BeatPulse", "true", "bool", snap.test_sweep);
       scheduleBeat();
@@ -356,8 +358,14 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       contact: !snap.capabilities.contact || snap.device?.id === "demo:watch" ? "not_supported" : "detected",
       zone: zone(smooth),
       max_hr: maxHr(),
-      hrv_ms: snap.capabilities.rr ? rmssd() : null,
+      hrv_ms: snap.capabilities.rr && snap.device?.id !== "demo:watch" ? rmssd() : null,
+      // Same curve as processing::estimate_rmssd in Rust.
+      hrv_estimate_ms:
+        config.processing.estimate_hrv && (!snap.capabilities.rr || snap.device?.id === "demo:watch")
+          ? Math.round(Math.min(120, Math.max(3, 42 * Math.exp(-0.035 * (smooth - 65)))))
+          : null,
       last_packet_ms: Date.now(),
+      update_interval_ms: snap.packets >= 3 ? Math.ceil(sampleMs / 10) * 10 : null,
       packets: snap.packets + 1,
       energy_kj: snap.device?.id === "demo:strap" ? Math.round(vt * 1.7) : null,
       latency: {
@@ -398,7 +406,8 @@ export function createMockBackend(opts: MockOptions = {}): MockBackend {
       data_valid: false,
       error: null,
       attempt: 0,
-      capabilities: CAPS[kind],
+      // The demo watch sends only BPM; the engine reports that as no RR after a few packets.
+      capabilities: id === "demo:watch" ? { ...CAPS[kind], rr: false } : CAPS[kind],
     };
     publish();
     later(700, () => {

@@ -52,6 +52,21 @@ test("live screen shows BPM, beat-synced heart and a painted graph", async ({ pa
   expect(errors).toEqual([]);
 });
 
+test("live screen says whether beats follow the sensor or the BPM", async ({ page }) => {
+  await page.goto("/#/live");
+  await expect(page.getByTestId("beat-source")).toHaveText("beats from sensor");
+  // Response rate: how often readings arrive and how fast they go out.
+  await expect(page.getByTestId("response-rate")).toContainText(/new reading every 1\.0 s · <1 ms to VRChat/);
+  // The demo watch sends only BPM, like a Garmin in broadcast mode.
+  await page.goto("/#/devices");
+  await page.getByRole("button", { name: "Connect to KittyTooth Demo Watch" }).click();
+  await page.goto("/#/live");
+  await expect(page.getByTestId("beat-source")).toHaveText("beats from bpm", { timeout: 8000 });
+  // No beat intervals: HRV is estimated from heart rate for avatars, and labelled as such.
+  await expect(page.getByText("estimate", { exact: true })).toBeVisible();
+  await expect(page.getByText(/≈\d+/)).toBeVisible();
+});
+
 test("BPM text never shifts layout (tabular numerals)", async ({ page }) => {
   await page.goto("/#/live");
   const bpm = page.getByTestId("bpm");
@@ -95,7 +110,7 @@ test("source page switches sources and keeps the token masked", async ({ page })
   await expect(page.getByRole("radiogroup", { name: "Backup source" })).toBeVisible();
   await page.goto("/#/live");
   await expect(page.getByTestId("bpm")).toHaveText(/^\d{2,3}$/, { timeout: 5000 });
-  await expect(page.getByTitle("Source")).toHaveText("pulsoid");
+  await expect(page.getByTitle("Source", { exact: true })).toHaveText("pulsoid");
   await expect(page.getByText("not available from this source").first()).toBeVisible();
   expect(errors).toEqual([]);
 });

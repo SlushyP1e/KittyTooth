@@ -222,7 +222,7 @@
     </div>
   {/if}
 
-  <div class="section" data-keywords="smoothing stale timeout jumpy raw ema">
+  <div class="section" data-keywords="smoothing stale timeout jumpy raw ema hrv estimate rmssd">
     <h2 class="section-label">Heart rate</h2>
     <div class="hairlist">
       <div class="srow">
@@ -263,6 +263,13 @@
           />
         </div>
       </div>
+      <Toggle
+        id="estimate-hrv"
+        label="Estimate HRV for avatars"
+        hint="When a source sends only your heart rate, work out an HRV estimate from it (HRV falls as heart rate rises) for the avatar's HRV parameter. Measured HRV is always used when there is any; estimates aren't saved to History."
+        checked={c.processing.estimate_hrv}
+        onchange={(v) => app.updateConfig((cfg) => (cfg.processing.estimate_hrv = v))}
+      />
     </div>
   </div>
 

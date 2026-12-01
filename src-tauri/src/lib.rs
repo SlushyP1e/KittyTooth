@@ -301,11 +301,14 @@ fn spawn_bridges(app: &tauri::AppHandle, engine: &EngineHandle) {
         loop {
             match events.recv().await {
                 Ok(EngineEvent::Beat {
-                    interval_ms, test, ..
+                    interval_ms,
+                    source,
+                    test,
+                    ..
                 }) => {
                     let _ = a.emit(
                         "beat",
-                        serde_json::json!({ "interval_ms": interval_ms, "test": test }),
+                        serde_json::json!({ "interval_ms": interval_ms, "source": source, "test": test }),
                     );
                 }
                 Ok(EngineEvent::Sample(p)) => {
