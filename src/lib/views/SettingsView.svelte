@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount, tick } from "svelte";
   import { app } from "../stores/app.svelte";
   import Toggle from "../components/Toggle.svelte";
   import Choice from "../components/Choice.svelte";
@@ -7,6 +8,7 @@
   import { ACCENT_PRESETS, isCustomAccent } from "../theme";
   import StatusChip from "../components/StatusChip.svelte";
   import { ZONE_NAMES, discordStatus, steamVrStatus } from "../format";
+  import { applySearch, matchRanges, otherPageHits, type SearchResult } from "../settings-search";
   import type {
     Motion,
     Smoothing,
@@ -18,6 +20,67 @@
     VrWristOffset,
     VrWristSide,
   } from "../types";
+
+  let { navigate }: { navigate?: (v: string) => void } = $props();
+
+  // ---------- search ----------
+  let query = $state("");
+  let root = $state<HTMLElement>();
+  let searchInput = $state<HTMLInputElement>();
+  let result = $state<SearchResult | null>(null);
+  const elsewhere = $derived(otherPageHits(query));
+  const HIGHLIGHT = "kt-search";
+  const canHighlight = typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
+
+  function runSearch() {
+    if (!root) return;
+    result = applySearch(root, query);
+    if (canHighlight) {
+      const ranges = matchRanges(root, query);
+      if (ranges.length) CSS.highlights.set(HIGHLIGHT, new Highlight(...ranges));
+      else CSS.highlights.delete(HIGHLIGHT);
+    }
+  }
+
+  $effect(() => {
+    void query;
+    runSearch();
+  });
+
+  onMount(() => {
+    // Rows appear and disappear as settings change (turning on SteamVR, say): filter them too.
+    let frame = 0;
+    const observer = new MutationObserver(() => {
+      if (!query.trim() || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        runSearch();
+      });
+    });
+    if (root) observer.observe(root, { childList: true, subtree: true, characterData: true });
+    // Ctrl+F (or "/" outside a text field) jumps to the search box.
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && !!e.target.closest("input, textarea, select");
+      if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") || (e.key === "/" && !typing)) {
+        e.preventDefault();
+        searchInput?.focus();
+        searchInput?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", onKey);
+      if (canHighlight) CSS.highlights.delete(HIGHLIGHT);
+    };
+  });
+
+  async function goTo(page: string) {
+    query = "";
+    await tick();
+    navigate?.(page);
+  }
 
   const c = $derived(app.config);
   const s = $derived(app.snapshot);
@@ -95,17 +158,71 @@
   }
 </script>
 
-<section class="page" aria-labelledby="set-title">
-  <header class="page-head">
+<section class="page" aria-labelledby="set-title" bind:this={root}>
+  <header class="page-head searchable">
     <div class="titles">
       <h1 id="set-title" class="page-title">Settings</h1>
       <p class="subtitle" role="status" aria-live="polite">
         {app.saving === "pending" ? "Saving" : app.saving === "saved" ? "All changes saved" : "Changes save automatically"}
       </p>
     </div>
+    <div class="search" role="search">
+      <svg class="glass" viewBox="0 0 16 16" aria-hidden="true"
+        ><circle cx="7" cy="7" r="4.6" /><path d="M10.4 10.4 14 14" /></svg
+      >
+      <label class="sr-only" for="settings-search">Search settings</label>
+      <input
+        id="settings-search"
+        type="search"
+        placeholder="Search settings"
+        autocomplete="off"
+        spellcheck="false"
+        bind:this={searchInput}
+        bind:value={query}
+        onkeydown={(e) => {
+          if (e.key === "Escape" && query) {
+            e.preventDefault();
+            query = "";
+          }
+        }}
+      />
+      {#if query}
+        <button class="clear" aria-label="Clear search" onclick={() => ((query = ""), searchInput?.focus())}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+        </button>
+      {:else}
+        <kbd class="mono" aria-hidden="true">Ctrl F</kbd>
+      {/if}
+    </div>
   </header>
 
-  <div class="section">
+  <p class="sr-only" role="status" aria-live="polite">
+    {#if query.trim()}{result?.rows
+        ? `${result.rows} ${result.rows === 1 ? "setting matches" : "settings match"}`
+        : "No settings match"}{/if}
+  </p>
+  {#if query.trim() && (!result?.rows || elsewhere.length)}
+    <div class="results">
+      {#if !result?.rows}
+        <div class="raised empty">
+          <p class="slabel">No settings match &ldquo;{query.trim()}&rdquo;</p>
+          <p class="shelp">
+            {elsewhere.length ? "It may be on another page:" : "Try a shorter word, like alert, theme or overlay."}
+          </p>
+        </div>
+      {/if}
+      {#if elsewhere.length}
+        <div class="elsewhere">
+          <span class="mono muted small">{result?.rows ? "Also on other pages" : "Other pages"}</span>
+          {#each elsewhere as h (h.label)}
+            <button class="chip" onclick={() => goTo(h.page)}>{h.label} <span class="muted">· {h.title}</span></button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  <div class="section" data-keywords="smoothing stale timeout jumpy raw ema">
     <h2 class="section-label">Heart rate</h2>
     <div class="hairlist">
       <div class="srow">
@@ -149,7 +266,7 @@
     </div>
   </div>
 
-  <div class="section">
+  <div class="section" data-keywords="zone zones age max heart rate thresholds percent">
     <h2 class="section-label">Zones <span class="spacer"></span><span>max hr {maxHr}</span></h2>
     <div class="hairlist">
       <div class="srow">
@@ -213,7 +330,7 @@
     </div>
   </div>
 
-  <div class="section">
+  <div class="section" data-keywords="alert alerts high low limit sound chime notification chatbox reminder repeat wait test warning">
     <h2 class="section-label">Alerts</h2>
     <div class="hairlist">
       <Toggle
@@ -357,7 +474,7 @@
     </div>
   </div>
 
-  <div class="section">
+  <div class="section" data-keywords="steamvr vr headset overlay watch wrist hud inside outside position size opacity fade look angle buzz haptics vibration controller">
     <h2 class="section-label">SteamVR <span class="spacer"></span><StatusChip status={vrStatus} /></h2>
     <div class="hairlist">
       <Toggle
@@ -513,7 +630,7 @@
     </div>
   </div>
 
-  <div class="section">
+  <div class="section" data-keywords="discord rich presence rpc status activity button zone device app id">
     <h2 class="section-label">Discord <span class="spacer"></span><StatusChip status={dcStatus} /></h2>
     <div class="hairlist">
       <Toggle
@@ -566,7 +683,7 @@
     </div>
   </div>
 
-  <div class="section">
+  <div class="section" data-keywords="appearance theme dark light accent colour color motion animation reduced">
     <h2 class="section-label">Appearance</h2>
     <div class="hairlist">
       <div class="srow">
@@ -634,7 +751,7 @@
     </div>
   </div>
 
-  <div class="section">
+  <div class="section" data-keywords="startup start with windows autostart boot minimized minimised tray close mini window always on top">
     <h2 class="section-label">Startup and windows</h2>
     <div class="hairlist">
       <Toggle label="Start with Windows" checked={c.ui.autostart} onchange={(v) => app.updateConfig((cfg) => (cfg.ui.autostart = v))} />
@@ -667,7 +784,7 @@
 
   <UpdatesSection />
 
-  <div class="section">
+  <div class="section" data-keywords="obs overlay stream streaming browser source port url">
     <h2 class="section-label">OBS overlay</h2>
     <div class="hairlist">
       <Toggle
@@ -712,7 +829,7 @@
     {/if}
   </div>
 
-  <div class="section">
+  <div class="section" data-keywords="export import reset defaults backup file">
     <h2 class="section-label">Your settings</h2>
     <div class="hairlist">
       <div class="srow">
@@ -742,7 +859,7 @@
     </div>
   </div>
 
-  <div class="section">
+  <div class="section" data-keywords="diagnostics logs log latency debug copy bug report version">
     <h2 class="section-label">Diagnostics</h2>
     <div class="hairlist">
       <Toggle
@@ -779,6 +896,115 @@
 </section>
 
 <style>
+  /* Search hides rows and sections with the hidden attribute; rows set their own display. */
+  .page :global([hidden]) {
+    display: none !important;
+  }
+  .searchable {
+    flex-wrap: wrap;
+  }
+  .search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    align-self: center;
+    flex: 0 1 280px;
+    min-width: 200px;
+  }
+  .search input {
+    appearance: none;
+    width: 100%;
+    height: 36px;
+    padding: 0 64px 0 34px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--line-2);
+    background: var(--slate-0);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13.5px;
+    transition:
+      border-color 200ms,
+      box-shadow 300ms var(--settle);
+  }
+  .search input::-webkit-search-cancel-button {
+    appearance: none;
+  }
+  .search input::placeholder {
+    color: var(--muted);
+  }
+  .search input:focus-visible {
+    outline: none;
+    border-color: var(--pink-line);
+    box-shadow: 0 0 0 3px var(--pink-soft);
+  }
+  .search svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+  .glass {
+    position: absolute;
+    left: 12px;
+    width: 15px;
+    height: 15px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .search kbd,
+  .clear {
+    position: absolute;
+    right: 8px;
+  }
+  .search kbd {
+    padding: 2px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--line-2);
+    font-size: 10.5px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .clear {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--slate-2);
+    color: var(--muted);
+    cursor: pointer;
+    transition:
+      background 150ms,
+      color 150ms;
+  }
+  .clear:hover {
+    background: var(--slate-3);
+    color: var(--text);
+  }
+  .clear svg {
+    width: 12px;
+    height: 12px;
+  }
+  .results {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s3);
+  }
+  .empty .shelp {
+    margin-top: var(--s1);
+  }
+  .elsewhere {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s2);
+  }
+  .elsewhere .small {
+    font-size: 11px;
+    margin-right: var(--s1);
+  }
   .zones {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));

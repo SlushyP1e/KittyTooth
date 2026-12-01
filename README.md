@@ -74,6 +74,8 @@ has its own richer parameter set, a VRChat chatbox mode, a beat-synced heart, an
 * **Tray app**: the tray icon shows your live BPM; KittyTooth keeps sending while minimized.
 * Dark/light theme, accent color, springy animations (Settings → Appearance → Motion: on, reduced
   or follow Windows), keyboard accessible.
+* **Searchable settings**: type in the search box on the Settings page (or press Ctrl+F) to filter
+  every setting, with links to settings that live on other pages.
 
 ## Install
 

@@ -66,7 +66,7 @@
   }
 </script>
 
-<div class="section" id="updates">
+<div class="section" id="updates" data-keywords="update updates version check install release new">
   <h2 class="section-label">Updates <span class="spacer"></span>{#if current}<span class="ver">v{current}</span>{/if}</h2>
   <div class="hairlist">
     <div class="srow">

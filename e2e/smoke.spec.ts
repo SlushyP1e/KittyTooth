@@ -209,6 +209,40 @@ test("settings: theme, accent, diagnostics", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("settings search filters rows, finds hidden settings and links to other pages", async ({ page }) => {
+  const errors = trackErrors(page);
+  await page.goto("/#/settings");
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  await page.keyboard.press("Control+f");
+  await expect(search).toBeFocused();
+
+  await search.fill("stale");
+  await expect(page.getByText("Stale timeout")).toBeVisible();
+  await expect(page.getByText("Smoothing", { exact: true })).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Appearance" })).toBeHidden();
+  await expect(page.getByRole("status").filter({ hasText: "1 setting matches" })).toHaveCount(1);
+
+  // SteamVR's watch settings only appear once it is on: the section still shows.
+  await search.fill("wrist");
+  await expect(page.getByText("Heart rate in your headset")).toBeVisible();
+
+  await search.fill("zzzz");
+  await expect(page.getByText(/No settings match “zzzz”/)).toBeVisible();
+
+  // Settings on other pages are one click away.
+  await search.fill("chatbox");
+  await page.getByRole("button", { name: /VRChat chatbox/ }).click();
+  await expect(page).toHaveURL(/#\/osc$/);
+  await page.goto("/#/settings");
+
+  // Esc clears and everything is back.
+  await search.fill("theme");
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(page.getByText("Smoothing", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("errors are shown in plain language with a fix", async ({ page }) => {
   await page.goto("/?mock=error#/live");
   const alert = page.getByRole("alert").first();

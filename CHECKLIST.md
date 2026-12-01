@@ -60,6 +60,7 @@ Each line of the spec, where it is implemented, and how it is verified.
 - [x] Always-on-top mini window: `src-tauri/src/windows.rs`, `MiniView.svelte`; e2e "mini window shows BPM"
 - [x] OBS source at http://127.0.0.1:<port>/overlay, transparent: `core/overlay.rs`, `core/overlay.html`; it `overlay_serves_html_and_state`
 - [x] Keyboard accessible, visible focus, reduced motion, contrast, tabular numerals: `src/app.css`; e2e "keyboard navigation...", "respects reduced motion", "BPM text never shifts layout"; `theme.test.ts` ("theme contrast": every text colour at least 4.5:1 on every background, both themes)
+- [x] Settings search (filter rows, section keywords for settings behind a toggle, links to other pages, highlights, Ctrl+F / Esc): `src/lib/settings-search.ts` (+ unit tests), `SettingsView.svelte`; e2e "settings search filters rows, finds hidden settings and links to other pages"
 - [x] Plain-language errors with fix, no stack traces: `core/error.rs` (`UserError`), `ErrorBanner.svelte`; e2e errors test
 
 ## Performance
