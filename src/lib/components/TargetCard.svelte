@@ -2,7 +2,7 @@
   import { app } from "../stores/app.svelte";
   import Toggle from "./Toggle.svelte";
   import Choice from "./Choice.svelte";
-  import { METRIC_LABELS, isValidHost, isValidPort, normalizeOscAddress } from "../format";
+  import { METRIC_LABELS, isValidHost, isValidOscPatternOrAddress, isValidPort } from "../format";
   import { PRESET_DEFAULT_RANGE } from "../defaults";
   import type { Metric, OscTarget, Preset, TargetStatus, ValueKind } from "../types";
 
@@ -160,21 +160,24 @@
     <div class="srow stacked">
       <div class="stext">
         <span class="slabel">Custom parameters</span>
-        <p class="shelp">Bare names become /avatar/parameters/&lt;name&gt;.</p>
+        <p class="shelp">
+          Bare names become /avatar/parameters/&lt;name&gt;. Supports wildcards (<code>*HeartBeat</code>) and regex
+          matched against avatar parameters of the chosen type.
+        </p>
       </div>
       {#each target.custom as m, i (i)}
-        {@const ok = normalizeOscAddress(m.address) != null}
+        {@const ok = isValidOscPatternOrAddress(m.address)}
         <div class="mapping">
           <input
             class="mono"
             type="text"
             aria-label="OSC address"
-            placeholder="MyHeartRate or /full/address"
+            placeholder="MyHeartRate, *HeartBeat, or /full/address"
             value={m.address}
             aria-invalid={!ok}
             oninput={(e) => {
               const v = e.currentTarget.value;
-              if (normalizeOscAddress(v)) update((t) => (t.custom[i].address = v));
+              if (isValidOscPatternOrAddress(v)) update((t) => (t.custom[i].address = v));
             }}
           />
           <select

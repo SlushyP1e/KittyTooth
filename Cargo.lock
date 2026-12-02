@@ -2541,7 +2541,7 @@ dependencies = [
 
 [[package]]
 name = "kittytooth"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "keyring",
  "kittytooth-core",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "kittytooth-core"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "async-trait",
  "btleplug",
@@ -2576,6 +2576,7 @@ dependencies = [
  "mdns-sd",
  "nusb",
  "rand 0.9.5",
+ "regex",
  "rosc",
  "semver",
  "serde",

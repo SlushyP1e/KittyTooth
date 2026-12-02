@@ -75,6 +75,96 @@ pub fn normalize_address(input: &str) -> KtResult<String> {
     Ok(full)
 }
 
+/// A custom OSC target address: either an exact OSC path or a glob/regex pattern matched
+/// against the active VRChat avatar's parameters.
+#[derive(Debug, Clone)]
+pub enum AddressPattern {
+    Exact(String),
+    Pattern {
+        regex: regex::Regex,
+        full_path: bool,
+    },
+}
+
+impl AddressPattern {
+    /// Returns true if `avatar_addr` (e.g. `/avatar/parameters/MyHeartBeat`) matches this pattern.
+    pub fn matches(&self, avatar_addr: &str) -> bool {
+        match self {
+            AddressPattern::Exact(a) => a == avatar_addr,
+            AddressPattern::Pattern { regex, full_path } => {
+                if *full_path {
+                    regex.is_match(avatar_addr)
+                } else {
+                    avatar_addr
+                        .strip_prefix(AVATAR_PREFIX)
+                        .is_some_and(|name| regex.is_match(name))
+                }
+            }
+        }
+    }
+}
+
+fn has_regex_syntax(s: &str) -> bool {
+    s.contains(".*")
+        || s.contains(".+")
+        || s.contains(".?")
+        || s.chars()
+            .any(|c| matches!(c, '\\' | '(' | ')' | '|' | '^' | '$' | '{' | '}' | '[' | ']'))
+}
+
+fn glob_to_regex(glob: &str) -> String {
+    let mut out = String::with_capacity(glob.len() * 2);
+    for c in glob.chars() {
+        match c {
+            '*' => out.push_str(".*"),
+            '?' => out.push('.'),
+            _ => out.push_str(&regex::escape(&c.to_string())),
+        }
+    }
+    out
+}
+
+/// Parses a custom OSC mapping address as either an exact address or a glob/regex pattern.
+pub fn parse_address_pattern(input: &str) -> KtResult<AddressPattern> {
+    let s = input.trim();
+    if s.is_empty() || s.len() > 256 || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(KtError::InvalidOscAddress(input.to_string()));
+    }
+    if let Some(rest) = s.strip_prefix("regex:") {
+        let pat = rest.trim();
+        if pat.is_empty() {
+            return Err(KtError::InvalidOscAddress(input.to_string()));
+        }
+        let full_path = pat.starts_with('/') || pat.starts_with("^/");
+        let regex = regex::Regex::new(pat)
+            .map_err(|_| KtError::InvalidOscAddress(input.to_string()))?;
+        return Ok(AddressPattern::Pattern { regex, full_path });
+    }
+    let is_pattern = s.chars().any(|c| {
+        matches!(
+            c,
+            '*' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '+' | '^' | '$' | '\\'
+        )
+    });
+    if !is_pattern {
+        return normalize_address(s).map(AddressPattern::Exact);
+    }
+    let full_path = s.starts_with('/') || s.starts_with("^/");
+    let pat = if has_regex_syntax(s) {
+        s.to_string()
+    } else {
+        glob_to_regex(s)
+    };
+    let regex =
+        regex::Regex::new(&pat).map_err(|_| KtError::InvalidOscAddress(input.to_string()))?;
+    Ok(AddressPattern::Pattern { regex, full_path })
+}
+
+/// Validates a custom OSC mapping address (exact address or glob/regex pattern).
+pub fn validate_custom_address(input: &str) -> KtResult<()> {
+    parse_address_pattern(input).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

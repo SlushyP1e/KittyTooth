@@ -4,10 +4,12 @@
 //! * HRtoVRChat_OSC — `HRtoVRChat_OSC/ParamsManager.cs`, `ConfigManager.cs`
 //! * VRCOSC — `VRCOSC.App/SDK/Modules/Heartrate/HeartrateModule.cs`
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::config::{CustomMapping, Metric, OscTarget, Preset, ValueKind};
-use crate::osc::{normalize_address, OscValue, AVATAR_PREFIX};
+use crate::osc::{parse_address_pattern, AddressPattern, OscValue, AVATAR_PREFIX};
 use crate::processing::{normalize, split_digits};
 
 /// RMSSD (ms) that maps to 1.0 in normalised HRV parameters.
@@ -93,13 +95,23 @@ pub fn hrv_normalized(hrv_ms: Option<f64>) -> f64 {
 
 /// Builds every message for `target`'s preset from `m`.
 pub fn messages(target: &OscTarget, m: &Metrics) -> Vec<ParamMsg> {
+    messages_with_avatar(target, m, None)
+}
+
+/// Builds every message for `target`'s preset from `m`, expanding any custom glob/regex
+/// patterns against `avatar` parameters whose type matches the mapping's `kind`.
+pub fn messages_with_avatar(
+    target: &OscTarget,
+    m: &Metrics,
+    avatar: Option<&BTreeMap<String, ValueKind>>,
+) -> Vec<ParamMsg> {
     let (lo, hi) = target.range();
     let norm = normalize(m.hr as f64, lo as f64, hi as f64);
     match target.preset {
         Preset::KittyTooth => kittytooth(m, norm),
         Preset::HrToVrchat => hrtovrchat(m, norm),
         Preset::Vrcosc => vrcosc(m, norm),
-        Preset::Custom => custom(&target.custom, m, norm),
+        Preset::Custom => custom(&target.custom, m, norm, avatar),
     }
 }
 
@@ -232,17 +244,43 @@ fn metric_role(metric: Metric) -> Role {
 }
 
 /// User-defined mappings. Invalid addresses are skipped (they are validated on save).
-fn custom(maps: &[CustomMapping], m: &Metrics, norm: f64) -> Vec<ParamMsg> {
-    maps.iter()
-        .filter_map(|c| {
-            let address = normalize_address(&c.address).ok()?;
-            Some(ParamMsg {
+/// Pattern mappings expand to every avatar parameter matching both the pattern and `kind`.
+fn custom(
+    maps: &[CustomMapping],
+    m: &Metrics,
+    norm: f64,
+    avatar: Option<&BTreeMap<String, ValueKind>>,
+) -> Vec<ParamMsg> {
+    let mut out = Vec::new();
+    for c in maps {
+        let Ok(pat) = parse_address_pattern(&c.address) else {
+            continue;
+        };
+        let value = convert(metric_value(c.metric, m, norm), c.kind);
+        let role = metric_role(c.metric);
+        match pat {
+            AddressPattern::Exact(address) => out.push(ParamMsg {
                 address,
-                value: convert(metric_value(c.metric, m, norm), c.kind),
-                role: metric_role(c.metric),
-            })
-        })
-        .collect()
+                value,
+                role,
+            }),
+            AddressPattern::Pattern { .. } => {
+                let Some(params) = avatar else {
+                    continue;
+                };
+                for (addr, &param_kind) in params {
+                    if param_kind == c.kind && pat.matches(addr) {
+                        out.push(ParamMsg {
+                            address: addr.clone(),
+                            value,
+                            role,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -515,5 +553,47 @@ mod tests {
             flags(Preset::Vrcosc),
             vec![f("VRCOSC/Heartrate/Connected"), f("VRCOSC/Heartrate/Enabled")]
         );
+    }
+
+    #[test]
+    fn custom_pattern_matches_avatar_name_and_type() {
+        let mut avatar = BTreeMap::new();
+        avatar.insert("/avatar/parameters/MyHeartBeat".into(), ValueKind::Bool);
+        avatar.insert("/avatar/parameters/HeartBeat_Left".into(), ValueKind::Bool);
+        avatar.insert("/avatar/parameters/HeartBeatFloat".into(), ValueKind::Float);
+        avatar.insert("/avatar/parameters/HR_1".into(), ValueKind::Int);
+        avatar.insert("/avatar/parameters/HR_2".into(), ValueKind::Float);
+
+        let t = OscTarget {
+            preset: Preset::Custom,
+            custom: vec![
+                CustomMapping {
+                    address: "*HeartBeat".into(),
+                    metric: Metric::BeatToggle,
+                    kind: ValueKind::Bool,
+                },
+                CustomMapping {
+                    address: "regex:^HR_\\d+$".into(),
+                    metric: Metric::Hr,
+                    kind: ValueKind::Int,
+                },
+            ],
+            ..Default::default()
+        };
+
+        let v = messages_with_avatar(&t, &metrics(), Some(&avatar));
+        let addrs: Vec<&str> = v.iter().map(|m| m.address.as_str()).collect();
+        assert_eq!(
+            addrs,
+            vec![
+                "/avatar/parameters/HeartBeat_Left",
+                "/avatar/parameters/MyHeartBeat",
+                "/avatar/parameters/HR_1",
+            ]
+        );
+        assert_eq!(get(&v, "/avatar/parameters/MyHeartBeat").value, OscValue::Bool(true));
+        assert_eq!(get(&v, "/avatar/parameters/HR_1").value, OscValue::Int(128));
+        // Without an avatar, patterns produce no messages.
+        assert!(messages_with_avatar(&t, &metrics(), None).is_empty());
     }
 }

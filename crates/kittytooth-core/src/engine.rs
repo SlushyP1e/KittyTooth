@@ -1182,7 +1182,7 @@ impl Engine {
         let mut cfg = cfg.sanitized();
         for t in &cfg.osc.targets {
             for m in &t.custom {
-                crate::osc::normalize_address(&m.address)?;
+                crate::osc::validate_custom_address(&m.address)?;
             }
         }
         // The remembered device is owned by the engine.
@@ -1910,15 +1910,15 @@ impl Engine {
         let metrics = self.metrics(now);
         self.update_triggers(&metrics);
         let trig = triggers::messages(&self.config.osc.triggers, &self.trigger_states);
-        // The avatar's parameters, when the avatar filter applies.
+        // The avatar's parameters, when known (used for pattern expansion and avatar filtering).
         let filter_on = self.config.osc.avatar_filter;
-        let avatar = self.avatar.as_ref().filter(|_| filter_on).map(|a| &a.params);
+        let avatar = self.avatar.as_ref().map(|a| &a.params);
         if metrics.connected {
             self.disconnect_sent = false;
             let ka = (keepalive && self.config.osc.keepalive_ms > 0)
                 .then(|| Duration::from_millis(self.config.osc.keepalive_ms as u64));
             for s in &mut self.senders {
-                let msgs = target_messages(s, &metrics, &trig, avatar);
+                let msgs = target_messages(s, &metrics, &trig, avatar, filter_on);
                 s.offer(&msgs, now, ka, force);
             }
         } else if !self.disconnect_sent || force {
@@ -1928,7 +1928,7 @@ impl Engine {
             let zero = self.config.osc.on_disconnect == DisconnectBehavior::SendZero;
             let m = if zero { metrics.zeroed() } else { metrics };
             for s in &mut self.senders {
-                let msgs: Vec<_> = target_messages(s, &m, &trig, avatar)
+                let msgs: Vec<_> = target_messages(s, &m, &trig, avatar, filter_on)
                     .into_iter()
                     .filter(|p| zero || matches!(p.role, Role::Connection | Role::Trigger))
                     .collect();
@@ -2052,7 +2052,7 @@ impl Engine {
             .iter()
             .map(|s| {
                 let filtering = filter_on && s.vrchat && avatar.is_some();
-                let mut all = presets::messages(&s.target, &metrics);
+                let mut all = presets::messages_with_avatar(&s.target, &metrics, avatar.map(|a| &a.params));
                 all.extend_from_slice(&trig);
                 let params = all
                     .into_iter()
@@ -2558,11 +2558,14 @@ fn target_messages(
     m: &Metrics,
     trig: &[ParamMsg],
     avatar: Option<&BTreeMap<String, ValueKind>>,
+    filter_on: bool,
 ) -> Vec<ParamMsg> {
-    let mut msgs = presets::messages(&s.target, m);
+    let mut msgs = presets::messages_with_avatar(&s.target, m, avatar);
     msgs.extend_from_slice(trig);
-    if let Some(params) = avatar.filter(|_| s.vrchat) {
-        msgs.retain(|p| !p.address.starts_with(crate::osc::AVATAR_PREFIX) || params.contains_key(&p.address));
+    if filter_on && s.vrchat {
+        if let Some(params) = avatar {
+            msgs.retain(|p| !p.address.starts_with(crate::osc::AVATAR_PREFIX) || params.contains_key(&p.address));
+        }
     }
     msgs
 }

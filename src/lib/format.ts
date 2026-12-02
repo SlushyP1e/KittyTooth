@@ -213,6 +213,34 @@ export function normalizeOscAddress(input: string): string | null {
   return full;
 }
 
+/** Validates a custom OSC mapping address: exact OSC address, glob (*HeartBeat), or regex. */
+export function isValidOscPatternOrAddress(input: string): boolean {
+  const s = input.trim();
+  if (!s || s.length > 256 || /\s/.test(s)) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f]/.test(s)) return false;
+  if (s.startsWith("regex:")) {
+    const pat = s.slice("regex:".length).trim();
+    if (!pat) return false;
+    try {
+      new RegExp(pat);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const hasPatternChar = /[*?()[\]{}|+^$\\]/.test(s);
+  if (!hasPatternChar) return normalizeOscAddress(s) != null;
+  const hasRegexSyntax = /\.\*|\.\+|\.\?|[\\()|^${}[\]]/.test(s);
+  if (!hasRegexSyntax) return true;
+  try {
+    new RegExp(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isValidHost(h: string): boolean {
   const s = h.trim();
   if (!s || s.length > 253) return false;
