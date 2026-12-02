@@ -176,6 +176,7 @@ pub fn activity(s: &Snapshot, cfg: &DiscordConfig, started: u64) -> Value {
     }
     let mut a = json!({
         "details": details,
+        "status_display_type": if bpm.is_some() { 2 } else { 0 },
         "timestamps": { "start": started },
         "assets": {
             "large_image": ICON_URL,
@@ -503,6 +504,7 @@ mod tests {
         };
         let a = activity(&s, &cfg(), 1000);
         assert_eq!(a["details"], "\u{2764}\u{fe0f} 88 bpm");
+        assert_eq!(a["status_display_type"], 2);
         assert_eq!(a["state"], "Zone 2 \u{b7} Polar H10");
         assert_eq!(a["timestamps"]["start"], 1000);
         assert_eq!(a["buttons"][0]["url"], REPO_URL);
@@ -511,6 +513,7 @@ mod tests {
         s.data_valid = false;
         let a = activity(&s, &cfg(), 1000);
         assert_eq!(a["details"], "Waiting for heart rate");
+        assert_eq!(a["status_display_type"], 0);
         assert_eq!(a["state"], "Polar H10", "no zone without a reading");
 
         let off = DiscordConfig {
