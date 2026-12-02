@@ -4,6 +4,7 @@
 //! back to defaults and unknown fields are ignored. Structural changes bump
 //! [`CURRENT_SCHEMA_VERSION`] and add a step to [`migrate`].
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -71,6 +72,8 @@ pub struct RememberedDevice {
 #[serde(default)]
 pub struct DeviceConfig {
     pub last_device: Option<RememberedDevice>,
+    /// Custom display names keyed by device ID.
+    pub device_names: HashMap<String, String>,
     pub auto_connect: bool,
     pub show_all_devices: bool,
     /// Seconds without data before the sensor is treated as disconnected.
@@ -79,10 +82,23 @@ pub struct DeviceConfig {
     pub demo_device: bool,
 }
 
+impl DeviceConfig {
+    /// Returns the custom name for `id` if non-empty, otherwise `fallback`.
+    pub fn display_name(&self, id: &str, fallback: &str) -> String {
+        self.device_names
+            .get(id)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback)
+            .to_string()
+    }
+}
+
 impl Default for DeviceConfig {
     fn default() -> Self {
         Self {
             last_device: None,
+            device_names: HashMap::new(),
             auto_connect: true,
             show_all_devices: false,
             stale_timeout_secs: 5,
@@ -588,6 +604,16 @@ impl Config {
     pub fn sanitized(mut self) -> Self {
         self.schema_version = CURRENT_SCHEMA_VERSION;
         self.device.stale_timeout_secs = self.device.stale_timeout_secs.clamp(2, 60);
+        self.device.device_names = self
+            .device
+            .device_names
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let id = k.trim().to_string();
+                let name: String = v.trim().chars().take(64).collect();
+                (!id.is_empty() && !name.is_empty()).then_some((id, name))
+            })
+            .collect();
         self.zones.sanitize();
         self.alerts.sanitize();
         self.history.sanitize();

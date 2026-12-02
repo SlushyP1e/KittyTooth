@@ -56,6 +56,7 @@ export function defaultConfig(): Config {
     schema_version: 3,
     device: {
       last_device: null,
+      device_names: {},
       auto_connect: true,
       show_all_devices: false,
       stale_timeout_secs: 5,

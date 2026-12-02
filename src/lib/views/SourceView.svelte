@@ -4,7 +4,7 @@
   import Choice from "../components/Choice.svelte";
   import StatusChip from "../components/StatusChip.svelte";
   import ErrorBanner from "../components/ErrorBanner.svelte";
-  import { clampInt, connectionStatus, SOURCE_INFO, SOURCE_ORDER } from "../format";
+  import { clampInt, connectionStatus, deviceName, SOURCE_INFO, SOURCE_ORDER } from "../format";
   import type { ConnState, SecretKind, SlotStatus, SourceKind } from "../types";
 
   let { navigate }: { navigate: (v: string) => void } = $props();
@@ -100,7 +100,7 @@
             </p>
             <p class="shelp">
               {#if k === "ble" && app.config.device.last_device && !app.config.device.last_device.id.startsWith("demo:")}
-                {app.config.device.last_device.name}
+                {deviceName(app.config.device.device_names, app.config.device.last_device.id, app.config.device.last_device.name)}
               {:else}
                 {SOURCE_INFO[k].help}
               {/if}
@@ -143,7 +143,7 @@
           <div class="stext">
             <p class="slabel">
               {app.config.device.last_device && !app.config.device.last_device.id.startsWith("demo:")
-                ? app.config.device.last_device.name
+                ? deviceName(app.config.device.device_names, app.config.device.last_device.id, app.config.device.last_device.name)
                 : "No sensor chosen yet"}
             </p>
             <p class="shelp">Scan and pick your strap or watch on the Devices page. KittyTooth remembers it.</p>

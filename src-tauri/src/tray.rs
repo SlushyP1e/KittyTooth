@@ -103,7 +103,7 @@ fn apply(app: &AppHandle, snap: &Snapshot, cfg: &Config, force: bool) {
     let toggle_text = if snap.target.is_some() && snap.state != ConnState::Idle {
         "Disconnect".to_string()
     } else if let Some(d) = &cfg.device.last_device {
-        format!("Connect to {}", d.name)
+        format!("Connect to {}", cfg.device.display_name(&d.id, &d.name))
     } else {
         "Choose a sensor...".to_string()
     };

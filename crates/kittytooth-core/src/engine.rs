@@ -1192,6 +1192,13 @@ impl Engine {
         let old = std::mem::replace(&mut self.config, cfg);
         self.processor.smoothing = self.config.processing.smoothing;
         self.backend.set_demo_enabled(self.config.device.demo_device);
+        if !self.config.device.demo_device {
+            let before = self.devices.len();
+            self.devices.retain(|_, d| !d.demo);
+            if self.devices.len() != before {
+                self.devices_dirty = true;
+            }
+        }
         if old.osc.targets != self.config.osc.targets || old.osc.max_rate != self.config.osc.max_rate {
             self.rebuild_senders();
         }
@@ -1236,6 +1243,9 @@ impl Engine {
             }
         }
         self.snap.max_hr = self.config.zones.max_hr();
+        if old.device.device_names != self.config.device.device_names {
+            self.sync_snapshot();
+        }
         self.dirty = true;
         let r = match &self.store {
             Some(s) => s.save(&self.config),
@@ -2379,6 +2389,9 @@ impl Engine {
         if !self.config.device.show_all_devices && !d.has_hr_service {
             return;
         }
+        if !self.config.device.demo_device && d.demo {
+            return;
+        }
         self.devices.insert(d.id.clone(), d);
         self.devices_dirty = true;
     }
@@ -2431,7 +2444,11 @@ impl Engine {
         }
         let target = (self.running && matches!(active, SourceKind::Ble | SourceKind::Demo))
             .then(|| self.config.device.last_device.clone())
-            .flatten();
+            .flatten()
+            .map(|mut d| {
+                d.name = self.config.device.display_name(&d.id, &d.name);
+                d
+            });
         let sources: Vec<SlotStatus> = self
             .slots
             .iter()
@@ -2447,7 +2464,7 @@ impl Engine {
                     label: sl
                         .device
                         .as_ref()
-                        .map(|d| d.name.clone())
+                        .map(|d| self.config.device.display_name(&d.id, &d.name))
                         .or_else(|| sl.source.as_ref().map(|s| s.label())),
                     state: sl.state,
                     error: sl.error.clone(),
@@ -2459,13 +2476,12 @@ impl Engine {
         let live_kind = if self.snap_valid(now) { live.kind } else { None };
         let fallback_active = self.live == BACKUP;
         let error = live.error.clone().or_else(|| self.engine_error.clone());
-        let (state, attempts, retry_at_ms, device, battery) = (
-            live.state,
-            live.attempts,
-            live.retry_at_ms,
-            live.device.clone(),
-            live.battery,
-        );
+        let mut device = live.device.clone();
+        if let Some(d) = &mut device {
+            d.name = self.config.device.display_name(&d.id, &d.name);
+        }
+        let (state, attempts, retry_at_ms, battery) =
+            (live.state, live.attempts, live.retry_at_ms, live.battery);
         let update_interval_ms = median_gap(&live.gaps).map(|g| (g.as_millis() as u32).div_ceil(10) * 10);
         let snap = &mut self.snap;
         let mut changed = false;

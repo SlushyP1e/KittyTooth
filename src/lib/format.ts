@@ -287,3 +287,9 @@ export function formatInterval(ms: number): string {
 export function formatLatency(us: number): string {
   return us < 1000 ? "<1 ms" : `${Math.round(us / 1000)} ms`;
 }
+
+/** Returns the user's custom name for `id` if set and non-empty, else `fallback`. */
+export function deviceName(names: Record<string, string> | undefined, id: string, fallback: string): string {
+  const custom = names?.[id]?.trim();
+  return custom ? custom : fallback;
+}

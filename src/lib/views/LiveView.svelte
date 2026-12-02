@@ -8,6 +8,7 @@
   import ErrorBanner from "../components/ErrorBanner.svelte";
   import {
     connectionStatus,
+    deviceName,
     formatBpm,
     formatInterval,
     formatLatency,
@@ -96,7 +97,7 @@
     </div>
     <div class="meta">
       <p class="device">
-        {#if s.device}{s.device.name}{:else if s.target}{s.target.name}{:else}<span class="muted">No device</span>{/if}
+        {#if s.device}{deviceName(app.config.device.device_names, s.device.id, s.device.name)}{:else if s.target}{deviceName(app.config.device.device_names, s.target.id, s.target.name)}{:else}<span class="muted">No device</span>{/if}
         <span class="tag neutral mono src" title="Source">{SOURCE_INFO[s.live_source ?? s.source].tag}</span>
         {#if s.fallback_active}<span class="tag warn mono src" title="The main source went quiet">backup</span>{/if}
       </p>
@@ -122,7 +123,7 @@
       {/if}
       {#if live && !s.test_sweep && s.update_interval_ms}
         <p
-          class="mono small muted"
+          class="mono small muted response-rate"
           data-testid="response-rate"
           title="How often your source sends a new heart rate (typical gap between recent readings), and how long KittyTooth takes to pass each one on to VRChat."
         >
@@ -260,7 +261,13 @@
     flex-direction: column;
     align-items: flex-end;
     gap: var(--s2);
-    max-width: 300px;
+    max-width: 380px;
+  }
+  .meta > p {
+    text-align: right;
+  }
+  .response-rate {
+    white-space: nowrap;
   }
   .device {
     font-weight: 600;
@@ -367,6 +374,7 @@
       align-items: flex-start;
       max-width: none;
     }
+    .meta > p,
     .device {
       text-align: left;
     }

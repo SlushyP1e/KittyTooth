@@ -433,6 +433,7 @@ export interface Config {
   schema_version: number;
   device: {
     last_device: RememberedDevice | null;
+    device_names: Record<string, string>;
     auto_connect: boolean;
     show_all_devices: boolean;
     stale_timeout_secs: number;
