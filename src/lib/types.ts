@@ -264,7 +264,7 @@ export interface OscLogEntry {
 }
 
 export type Smoothing = "off" | "light" | "medium";
-export type Preset = "kitty_tooth" | "hr_to_vrchat" | "vrcosc" | "custom";
+export type Preset = "kitty_tooth" | "hr_to_vrchat" | "iron_heart" | "vrcosc" | "custom";
 export type ValueKind = "int" | "float" | "bool";
 export type Metric =
   | "hr"

@@ -36,6 +36,9 @@ pub struct Metrics {
     pub session_max: Option<u16>,
     /// Rolling 10 s average (VRCOSC "Average").
     pub avg_10s: Option<f64>,
+    /// RR interval rose / fell by more than iron-heart's 50 ms threshold on the last beat.
+    pub twitch_up: bool,
+    pub twitch_down: bool,
     /// Heart rate alert showing: 0 none, 1 high, 2 low.
     pub alert: u8,
 }
@@ -110,6 +113,7 @@ pub fn messages_with_avatar(
     match target.preset {
         Preset::KittyTooth => kittytooth(m, norm),
         Preset::HrToVrchat => hrtovrchat(m, norm),
+        Preset::IronHeart => iron_heart(m, norm),
         Preset::Vrcosc => vrcosc(m, norm),
         Preset::Custom => custom(&target.custom, m, norm, avatar),
     }
@@ -167,6 +171,43 @@ fn hrtovrchat(m: &Metrics, norm: f64) -> Vec<ParamMsg> {
         p(pre, "isHRBeat", OscValue::Bool(m.beat_pulse), Role::Beat),
         p(pre, "HeartBeatToggle", OscValue::Bool(m.beat_toggle), Role::Beat),
     ]
+}
+
+/// iron-heart compatible parameters (root of `/avatar/parameters/`).
+///
+/// Matches iron-heart's default `[osc.addresses]`: `HR` (int 0-255), `floatHR`
+/// (BPM/255 mapped to -1..1 unless *only positive* is set upstream), the connection and
+/// battery flags, per-beat toggles/pulses, and RR twitch flags. `RRInterval` is deliberately
+/// not sent: upstream marks it local-debugging only and it exceeds VRChat's 0-255 Int range.
+fn iron_heart(m: &Metrics, _norm: f64) -> Vec<ParamMsg> {
+    let pre = AVATAR_PREFIX;
+    // Upstream clamps HR to 0..255 and always divides by 255, even if the target's
+    // normalise range is overridden.
+    let hr = m.hr.min(255);
+    let mut v = vec![
+        p(
+            pre,
+            "isHRConnected",
+            OscValue::Bool(m.connected),
+            Role::Connection,
+        ),
+        // KittyTooth never hides a disconnection (iron-heart's hide_disconnections option).
+        p(pre, "isHRReconnecting", OscValue::Bool(false), Role::Connection),
+        p(pre, "HR", int(hr), Role::Value),
+        // Upstream default `only_positive_float_bpm = false`, i.e. -1..1 over 0-255.
+        p(pre, "floatHR", float(hr as f64 / 255.0 * 2.0 - 1.0), Role::Value),
+        p(pre, "isHRBeat", OscValue::Bool(m.beat_pulse), Role::Beat),
+        p(pre, "HeartBeatToggle", OscValue::Bool(m.beat_toggle), Role::Beat),
+        p(pre, "HRTwitchUp", OscValue::Bool(m.twitch_up), Role::Beat),
+        p(pre, "HRTwitchDown", OscValue::Bool(m.twitch_down), Role::Beat),
+        // Activities are off by default upstream; the index is 0 until one is selected.
+        p(pre, "HRActivity", int(0), Role::Value),
+    ];
+    if let Some(b) = m.battery {
+        v.push(p(pre, "HRBattery", int(b), Role::Value));
+        v.push(p(pre, "HRBatteryFloat", float(b as f64 / 100.0), Role::Value));
+    }
+    v
 }
 
 /// VRCOSC Heartrate module compatible parameters under `/avatar/parameters/VRCOSC/Heartrate/`.
@@ -302,6 +343,8 @@ mod tests {
             session_avg: Some(95.4),
             session_max: Some(150),
             avg_10s: Some(126.6),
+            twitch_up: true,
+            twitch_down: false,
             alert: 1,
         }
     }
@@ -371,6 +414,56 @@ mod tests {
         m.hr = 300;
         let v = messages(&target(Preset::HrToVrchat), &m);
         assert_eq!(get(&v, "/avatar/parameters/HR").value, OscValue::Int(255));
+    }
+
+    #[test]
+    fn iron_heart_addresses_and_types() {
+        let v = messages(&target(Preset::IronHeart), &metrics());
+        let k = |n: &str| get(&v, &format!("/avatar/parameters/{n}")).value;
+        let norm = 128.0f64 / 255.0;
+        assert_eq!(k("isHRConnected"), OscValue::Bool(true));
+        assert_eq!(k("isHRReconnecting"), OscValue::Bool(false));
+        assert_eq!(k("HR"), OscValue::Int(128));
+        assert_eq!(k("floatHR"), OscValue::Float((2.0 * norm - 1.0) as f32));
+        assert_eq!(k("isHRBeat"), OscValue::Bool(false));
+        assert_eq!(k("HeartBeatToggle"), OscValue::Bool(true));
+        assert_eq!(k("HRTwitchUp"), OscValue::Bool(true));
+        assert_eq!(k("HRTwitchDown"), OscValue::Bool(false));
+        assert_eq!(k("HRActivity"), OscValue::Int(0));
+        assert_eq!(k("HRBattery"), OscValue::Int(80));
+        assert_eq!(k("HRBatteryFloat"), OscValue::Float(0.8));
+        // RRInterval is local-debugging only and intentionally omitted.
+        assert!(v.iter().all(|m| !m.address.ends_with("/RRInterval")));
+        assert_eq!(v.len(), 11);
+    }
+
+    #[test]
+    fn iron_heart_omits_unknown_battery() {
+        let mut m = metrics();
+        m.battery = None;
+        let v = messages(&target(Preset::IronHeart), &m);
+        assert!(v.iter().all(|x| !x.address.ends_with("HRBattery")));
+        assert!(v.iter().all(|x| !x.address.ends_with("HRBatteryFloat")));
+    }
+
+    #[test]
+    fn iron_heart_clamps_hr_to_255() {
+        let mut m = metrics();
+        m.hr = 300;
+        let v = messages(&target(Preset::IronHeart), &m);
+        assert_eq!(get(&v, "/avatar/parameters/HR").value, OscValue::Int(255));
+        assert_eq!(get(&v, "/avatar/parameters/floatHR").value, OscValue::Float(1.0));
+    }
+
+    #[test]
+    fn iron_heart_float_hr_always_divides_by_255() {
+        let mut t = target(Preset::IronHeart);
+        t.range = Some((40, 200));
+        let v = messages(&t, &metrics());
+        assert_eq!(
+            get(&v, "/avatar/parameters/floatHR").value,
+            OscValue::Float((128.0f64 / 255.0 * 2.0 - 1.0) as f32)
+        );
     }
 
     #[test]
@@ -498,7 +591,12 @@ mod tests {
     /// extreme HRV and battery, and with or without a live reading.
     #[test]
     fn every_preset_stays_in_vrchat_ranges() {
-        for preset in [Preset::KittyTooth, Preset::HrToVrchat, Preset::Vrcosc] {
+        for preset in [
+            Preset::KittyTooth,
+            Preset::HrToVrchat,
+            Preset::IronHeart,
+            Preset::Vrcosc,
+        ] {
             for hr in 0..=crate::processing::MAX_VALID_BPM {
                 for connected in [true, false] {
                     let m = Metrics {
@@ -548,6 +646,10 @@ mod tests {
         assert_eq!(
             flags(Preset::HrToVrchat),
             vec![f("isHRActive"), f("isHRConnected")]
+        );
+        assert_eq!(
+            flags(Preset::IronHeart),
+            vec![f("isHRConnected"), f("isHRReconnecting")]
         );
         assert_eq!(
             flags(Preset::Vrcosc),

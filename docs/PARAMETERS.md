@@ -26,7 +26,8 @@ messages (no bundles) to each enabled target (default `127.0.0.1:9000`).
   as usual. Addresses outside `/avatar/parameters/` (and the chatbox) are never filtered. The OSC
   page shows each parameter as *on avatar*, *skipped*, or *avatar: float* when the avatar
   declares a different type.
-* "Normalize range" defaults per preset (shown below) and can be overridden per target.
+* "Normalize range" defaults per preset (shown below) and can be overridden per target. Iron
+  Heart's `floatHR` is the exception: it always uses iron-heart's fixed 0-255 scale.
 * Every heart rate source (Bluetooth, Pulsoid, HypeRate, OSC input, demo) drives the same
   parameters. With fallback on, the parameters follow whichever source is live; switching
   doesn't send a disconnect unless neither source has data.
@@ -74,7 +75,30 @@ Prefix: `/avatar/parameters/` (root). Default range 0-255 (upstream `MinHR`/`Max
 | `/avatar/parameters/HRPercent` | float | 0..1 | `(HR − min) / (max − min)`, clamped |
 | `/avatar/parameters/FullHRPercent` | float | −1..1 | `HRPercent × 2 − 1` |
 
-## 3. VRCOSC Heartrate compatible
+## 3. Iron Heart compatible
+
+Prefix: `/avatar/parameters/` (root). Default range 0-255 (upstream
+`floatHR = BPM / 255` mapped to -1..1). Also used by prefabs such as PIXEL PULSE that read a
+plain `HR` integer.
+
+| Address | Type | Range | Meaning |
+|---|---|---|---|
+| `/avatar/parameters/HR` | int | 0-255 | Current BPM, clamped to 255 like upstream |
+| `/avatar/parameters/floatHR` | float | −1..1 | BPM over 0-255, `× 2 − 1` (upstream default; its *only positive* option is not used) |
+| `/avatar/parameters/isHRConnected` | bool | | Connected |
+| `/avatar/parameters/isHRReconnecting` | bool | | Always `false`: KittyTooth never hides a disconnection |
+| `/avatar/parameters/HRBattery` | int | 0-100 | Sensor battery (only sent if the sensor reports it) |
+| `/avatar/parameters/HRBatteryFloat` | float | 0..1 | Sensor battery ÷ 100 |
+| `/avatar/parameters/isHRBeat` | bool | | `true` for ~100 ms per beat |
+| `/avatar/parameters/HeartBeatToggle` | bool | | Toggles every beat |
+| `/avatar/parameters/HRTwitchUp` | bool | | The RR interval lengthened by more than 50 ms on the last beat |
+| `/avatar/parameters/HRTwitchDown` | bool | | The RR interval shortened by more than 50 ms on the last beat |
+| `/avatar/parameters/HRActivity` | int | 0 | Activity index (activities are off upstream, so always 0) |
+
+`RRInterval` is intentionally not sent: upstream marks it local-debugging only, and its
+millisecond values exceed VRChat's 0-255 Int range.
+
+## 4. VRCOSC Heartrate compatible
 
 Prefix: `/avatar/parameters/VRCOSC/Heartrate/`. Default range 0-240 (upstream
 `NormalisedLowerbound`/`NormalisedUpperbound`).
@@ -91,7 +115,7 @@ Prefix: `/avatar/parameters/VRCOSC/Heartrate/`. Default range 0-240 (upstream
 | `/avatar/parameters/VRCOSC/Heartrate/Hundreds` | float | 0..0.2 | Hundreds digit ÷ 10 |
 | `/avatar/parameters/VRCOSC/Heartrate/Beat` | bool | | Toggles every beat (upstream default "toggle" mode) |
 
-## 4. Custom
+## 5. Custom
 
 Each mapping is *address* + *value* + *type*. A bare name like `MyHR` becomes
 `/avatar/parameters/MyHR`; anything starting with `/` is used as-is. Addresses may not contain

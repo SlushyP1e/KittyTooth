@@ -188,6 +188,7 @@ pub enum Preset {
     #[default]
     KittyTooth,
     HrToVrchat,
+    IronHeart,
     Vrcosc,
     Custom,
 }
@@ -197,6 +198,7 @@ impl Preset {
         match self {
             Preset::KittyTooth => "KittyTooth",
             Preset::HrToVrchat => "HRtoVRChat",
+            Preset::IronHeart => "Iron Heart",
             Preset::Vrcosc => "VRCOSC Heartrate",
             Preset::Custom => "Custom",
         }
@@ -208,6 +210,8 @@ impl Preset {
             Preset::KittyTooth | Preset::Custom => (40, 200),
             // HRtoVRChat_OSC: MinHR = 0, MaxHR = 255
             Preset::HrToVrchat => (0, 255),
+            // iron-heart: floatHR = BPM / 255 mapped to -1..1
+            Preset::IronHeart => (0, 255),
             // VRCOSC: NormalisedLowerbound = 0, NormalisedUpperbound = 240
             Preset::Vrcosc => (0, 240),
         }
@@ -1153,6 +1157,7 @@ mod tests {
     #[test]
     fn preset_ranges() {
         assert_eq!(Preset::HrToVrchat.default_range(), (0, 255));
+        assert_eq!(Preset::IronHeart.default_range(), (0, 255));
         assert_eq!(Preset::Vrcosc.default_range(), (0, 240));
         let t = OscTarget {
             range: Some((50, 150)),

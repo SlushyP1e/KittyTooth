@@ -166,6 +166,10 @@ test("OSC screen: targets, validation, test sweep and live log", async ({ page }
   await expect(card.getByText("Port must be 1-65535")).toBeVisible();
   await card.getByRole("spinbutton", { name: "Port" }).fill("9000");
   await expect(card.getByText("Port must be 1-65535")).toHaveCount(0);
+  await card.getByRole("radiogroup", { name: "Parameter preset" }).getByRole("radio", { name: "Iron Heart" }).click();
+  await expect(
+    card.getByRole("radiogroup", { name: "Parameter preset" }).getByRole("radio", { name: "Iron Heart" }),
+  ).toHaveAttribute("aria-checked", "true");
   await card.getByRole("radiogroup", { name: "Parameter preset" }).getByRole("radio", { name: "Custom" }).click();
   await card.getByRole("button", { name: "Add parameter" }).click();
   await expect(card.getByRole("textbox", { name: "OSC address" })).toHaveValue("KittyTooth/Custom1");

@@ -8,6 +8,7 @@ Decisions made while building KittyTooth autonomously, with the reasoning behind
 |---|---|---|---|
 | HRtoVRChat_OSC | github.com/200Tigersbloxed/HRtoVRChat_OSC | `f645496dc3810e43b9ebbfe28733cd9ece99cd30` (main, 2024-01-01) | `HRtoVRChat_OSC/ParamsManager.cs`, `HRtoVRChat_OSC/ConfigManager.cs`, `AvatarSetup.md` |
 | VRCOSC | github.com/VolcanicArts/VRCOSC | `d4eff6c451be16564596699245a60a4a6d6128bd` (main, 2026-08-07) | `VRCOSC.App/SDK/Modules/Heartrate/HeartrateModule.cs` |
+| iron-heart | github.com/nullstalgia/iron-heart | `8dec53e0ff35a0e243f0b093a877f2f23780d01f` (main) | `src/osc/hr.rs`, `src/osc/addresses.rs`, `src/heart_rate/twitcher.rs` |
 
 Findings that shaped the presets:
 
@@ -24,8 +25,16 @@ Findings that shaped the presets:
   **floats equal to digit / 10** (legacy params — not ints), `Beat` (bool, default "toggle" mode).
   Upstream also sends `Connected` (bool) and `Average` (int, 10 s rolling average); KittyTooth sends
   both so newer VRCOSC prefabs work too.
-* Each preset's normalisation range defaults to its upstream default (HRtoVRChat 0-255, VRCOSC 0-240,
-  KittyTooth 40-200) and can be overridden per target.
+* Each preset's normalisation range defaults to its upstream default (HRtoVRChat 0-255, Iron Heart
+  0-255, VRCOSC 0-240, KittyTooth 40-200) and can be overridden per target.
+* **iron-heart**: parameters are at the root of `/avatar/parameters/`. `HR` is an int clamped
+  0-255; `floatHR` is `BPM / 255 × 2 − 1` by default (`only_positive_float_bpm` switches it to
+  0..1, which KittyTooth does not expose); `isHRConnected`, `isHRReconnecting`, `HRBattery` (int
+  0-100), `HRBatteryFloat`, `HeartBeatToggle`, `isHRBeat` (~100 ms pulse) and `HRActivity` match
+  the defaults in `src/osc/addresses.rs`. `HRTwitchUp`/`HRTwitchDown` pulse when an RR interval
+  moved by more than 50 ms from the previous one (`src/heart_rate/twitcher.rs`). `RRInterval` is
+  not sent: upstream calls it local-debugging only, and millisecond RR values exceed VRChat's
+  0-255 Int range.
 
 ## Architecture
 

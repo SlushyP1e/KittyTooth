@@ -17,7 +17,7 @@ export function matchesAll(text: string, words: string[]): boolean {
 /** Settings that live on other pages, so a search in Settings can point there. */
 export const OTHER_PAGES: { page: string; title: string; label: string; keywords: string }[] = [
   { page: "osc", title: "OSC", label: "OSC targets, host and port", keywords: "osc target host port ip address vrchat quest 9000" },
-  { page: "osc", title: "OSC", label: "Parameter preset", keywords: "preset hrtovrchat vrcosc custom parameters avatar" },
+  { page: "osc", title: "OSC", label: "Parameter preset", keywords: "preset hrtovrchat ironheart iron heart vrcosc custom parameters avatar" },
   { page: "osc", title: "OSC", label: "VRChat chatbox", keywords: "chatbox chat template text message" },
   { page: "osc", title: "OSC", label: "Avatar parameters and live preview", keywords: "avatar parameters oscquery preview filter only send" },
   { page: "osc", title: "OSC", label: "Triggers (blush, sweat, steam)", keywords: "trigger triggers blush sweat steam bool threshold" },

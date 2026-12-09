@@ -38,8 +38,9 @@ Each line of the spec, where it is implemented, and how it is verified.
 - [x] On change + 1 s keepalive (configurable), cap 20 msg/s/target: `osc/sender.rs` (`only_changes_are_sent`, `keepalive_resends_unchanged`, `limiter_never_exceeds_cap_in_any_window`); it `rate_limit_never_exceeded_under_flood`, `keepalive_resends_every_second`
 - [x] Preset 1 KittyTooth native (all 13 params): `osc/presets.rs` (`kittytooth_addresses_and_types`); it `kittytooth_preset_exact_values`
 - [x] Preset 2 HRtoVRChat: `presets.rs` (`hrtovrchat_addresses_and_types`); it `hrtovrchat_preset_exact_values`
-- [x] Preset 3 VRCOSC Heartrate: `presets.rs` (`vrcosc_addresses_and_types`); it `vrcosc_preset_exact_values`
-- [x] Preset 4 Custom (any metric, int/float/bool): `presets.rs` (`custom_mapping_types`, `every_metric_maps`); it `custom_preset_exact_values`
+- [x] Preset 3 Iron Heart: `presets.rs` (`iron_heart_addresses_and_types`); it `iron_heart_preset_exact_values`
+- [x] Preset 4 VRCOSC Heartrate: `presets.rs` (`vrcosc_addresses_and_types`); it `vrcosc_preset_exact_values`
+- [x] Preset 5 Custom (any metric, int/float/bool): `presets.rs` (`custom_mapping_types`, `every_metric_maps`); it `custom_preset_exact_values`
 - [x] Names verified against upstream source with commits cited: DECISIONS.md "Upstream parameter names"
 - [x] Chatbox template, 2 s minimum, silent option: `osc/chatbox.rs`, `sender.rs` (`chatbox_respects_min_interval`, `chatbox_with_sound`); it `chatbox_template_and_min_interval`
 - [x] Disconnect: Connected=false once, hold last or send 0: it `disconnect_sends_connected_false_once_and_holds`, `disconnect_send_zero_mode`

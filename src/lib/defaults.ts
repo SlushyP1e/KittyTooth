@@ -147,5 +147,6 @@ export const PRESET_DEFAULT_RANGE: Record<OscTarget["preset"], [number, number]>
   kitty_tooth: [40, 200],
   custom: [40, 200],
   hr_to_vrchat: [0, 255],
+  iron_heart: [0, 255],
   vrcosc: [0, 240],
 };

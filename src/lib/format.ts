@@ -176,6 +176,7 @@ export function locationLabel(l: BodySensorLocation | null): string | null {
 export const PRESET_LABELS: Record<Preset, string> = {
   kitty_tooth: "KittyTooth",
   hr_to_vrchat: "HRtoVRChat compatible",
+  iron_heart: "Iron Heart compatible",
   vrcosc: "VRCOSC Heartrate compatible",
   custom: "Custom",
 };

@@ -86,6 +86,24 @@ export function presetMessages(t: OscTarget, v: MockValues): Msg[] {
         [P + "isHRBeat", bool(v.beatPulse), "beat"],
         [P + "HeartBeatToggle", bool(v.beatToggle), "beat"],
       ];
+    case "iron_heart": {
+      const m: Msg[] = [
+        [P + "isHRConnected", bool(v.connected), "connection"],
+        [P + "isHRReconnecting", bool(false), "connection"],
+        [P + "HR", int(Math.min(255, v.hr)), "value"],
+        [P + "floatHR", float((2 * Math.min(255, v.hr)) / 255 - 1), "value"],
+        [P + "isHRBeat", bool(v.beatPulse), "beat"],
+        [P + "HeartBeatToggle", bool(v.beatToggle), "beat"],
+        [P + "HRTwitchUp", bool(false), "beat"],
+        [P + "HRTwitchDown", bool(false), "beat"],
+        [P + "HRActivity", int(0), "value"],
+      ];
+      if (v.battery != null) {
+        m.push([P + "HRBattery", int(v.battery), "value"]);
+        m.push([P + "HRBatteryFloat", float(v.battery / 100), "value"]);
+      }
+      return m;
+    }
     case "vrcosc": {
       const k = P + "VRCOSC/Heartrate/";
       return [

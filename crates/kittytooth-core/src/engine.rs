@@ -662,6 +662,10 @@ struct Engine {
     beat_toggle: bool,
     beat_pulse: bool,
     pulse_off_at: Option<Instant>,
+    /// Last RR interval (ms) and the twitch pulses for the next send (iron-heart).
+    twitch_rr: Option<f64>,
+    twitch_up: bool,
+    twitch_down: bool,
     recent: VecDeque<(Instant, u16)>,
     last_valid_at: Option<Instant>,
 
@@ -757,6 +761,9 @@ impl Engine {
             beat_toggle: false,
             beat_pulse: false,
             pulse_off_at: None,
+            twitch_rr: None,
+            twitch_up: false,
+            twitch_down: false,
             recent: VecDeque::new(),
             last_valid_at: None,
             socket_v4: None,
@@ -1656,6 +1663,7 @@ impl Engine {
             for &rr in &s.rr_ms {
                 self.processor.push_rr(rr, now);
                 self.beat.push_rr(Duration::from_secs_f64(rr / 1000.0), now);
+                self.track_twitch(rr);
             }
         }
         if let SampleOutcome::Accepted { raw, smoothed } = outcome {
@@ -1738,6 +1746,8 @@ impl Engine {
                 session_avg: Some(120.0),
                 session_max: Some(180),
                 avg_10s: Some(bpm as f64),
+                twitch_up: false,
+                twitch_down: false,
                 alert: self.alert_code(),
             };
         }
@@ -1763,8 +1773,26 @@ impl Engine {
             session_avg: stats.avg,
             session_max: stats.max,
             avg_10s,
+            twitch_up: self.twitch_up,
+            twitch_down: self.twitch_down,
             alert: self.alert_code(),
         }
+    }
+
+    /// iron-heart's Twitcher: pulse when an RR interval moves by more than 50 ms from the
+    /// previous one (`HRTwitchUp` when it lengthens, `HRTwitchDown` when it shortens).
+    fn track_twitch(&mut self, rr_ms: f64) {
+        const THRESHOLD_MS: f64 = 50.0;
+        if let Some(prev) = self.twitch_rr {
+            if (rr_ms - prev).abs() > THRESHOLD_MS {
+                if rr_ms > prev {
+                    self.twitch_up = true;
+                } else {
+                    self.twitch_down = true;
+                }
+            }
+        }
+        self.twitch_rr = Some(rr_ms);
     }
 
     /// The `Alert` avatar parameter: 0 none, 1 high, 2 low (test alerts included, so the
@@ -1936,6 +1964,9 @@ impl Engine {
             }
         }
         self.flush(now);
+        // Twitch flags are one-frame pulses, like iron-heart's per-sample bundles.
+        self.twitch_up = false;
+        self.twitch_down = false;
     }
 
     fn update_triggers(&mut self, m: &Metrics) {

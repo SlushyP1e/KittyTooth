@@ -6,8 +6,9 @@
 
 KittyTooth is a small Windows desktop app that reads heart rate from any standard Bluetooth LE
 sensor (chest straps, armbands, watches in broadcast mode) and sends it over **OSC** to VRChat
-and other OSC apps. It works with avatars built for **HRtoVRChat** and **VRCOSC** out of the box,
-has its own richer parameter set, a VRChat chatbox mode, a beat-synced heart, and an OBS overlay.
+and other OSC apps. It works with avatars built for **HRtoVRChat**, **Iron Heart** and
+**VRCOSC** out of the box, has its own richer parameter set, a VRChat chatbox mode, a
+beat-synced heart, and an OBS overlay.
 
 ![Live screen](docs/screenshots/live.png)
 
@@ -49,8 +50,9 @@ has its own richer parameter set, a VRChat chatbox mode, a beat-synced heart, an
 * **Real heartbeats**: beat events follow the sensor's RR intervals (or BPM if it has none); the
   Live page says which (*beats from sensor* / *beats from bpm*) and how often new readings
   arrive (*new reading every 1.0 s · <1 ms to VRChat*).
-* **OSC presets**: KittyTooth, HRtoVRChat compatible, VRCOSC compatible, or fully custom.
-  Multiple targets, OSCQuery discovery of VRChat, keepalive, strict 20 msg/s cap per target.
+* **OSC presets**: KittyTooth, HRtoVRChat compatible, Iron Heart compatible, VRCOSC compatible,
+  or fully custom. Multiple targets, OSCQuery discovery of VRChat, keepalive, strict 20 msg/s
+  cap per target.
 * **Avatar-aware**: reads your current avatar's parameters from VRChat over OSCQuery and only
   sends the ones it has. The OSC page shows every parameter live, whether your avatar has it
   (and with the right type), and the current zone, which makes avatar setup easy to check.
@@ -123,8 +125,9 @@ percent while visible.
 1. **Put on your sensor.** Wet the strap's electrodes, or turn on *heart rate broadcast* on your watch.
 2. **Open KittyTooth → Devices** and click **Connect** next to your sensor. It's remembered from now on.
 3. **In VRChat, enable OSC**: Action Menu → Options → OSC → *Enabled*.
-4. **Pick the preset your avatar uses** under **OSC** (KittyTooth, HRtoVRChat or VRCOSC) and press
-   **Send test sweep** to watch your avatar react, even without wearing the strap.
+4. **Pick the preset your avatar uses** under **OSC** (KittyTooth, HRtoVRChat, Iron Heart or
+   VRCOSC) and press **Send test sweep** to watch your avatar react, even without wearing the
+   strap.
 
 No sensor yet? Click **Try the demo strap** on the Live screen.
 
@@ -228,6 +231,15 @@ VRChat reports. Turn off *Only send what the avatar has* to always send everythi
 Select **HRtoVRChat compatible**. KittyTooth sends `HR`, `onesHR`, `tensHR`, `hundredsHR`,
 `isHRConnected`, `isHRActive`, `isHRBeat`, `HeartBeatToggle`, `HRPercent`, `FullHRPercent`
 exactly like HRtoVRChat_OSC, including its 0-255 percent range. No avatar changes needed.
+
+### Iron Heart preset (avatars / prefabs built for iron-heart)
+
+Select **Iron Heart compatible**. KittyTooth sends iron-heart's default parameters: `HR`,
+`floatHR`, `isHRConnected`, `isHRReconnecting`, `HRBattery`, `HRBatteryFloat`,
+`HeartBeatToggle`, `isHRBeat`, `HRTwitchUp`, `HRTwitchDown` and `HRActivity`. This is also a
+good choice for the **PIXEL PULSE** pendant and other prefabs that read a plain `HR` integer.
+`RRInterval` is not sent (upstream marks it local-debugging only, and its values exceed
+VRChat's 0-255 Int range).
 
 ### VRCOSC preset (existing VRCOSC Heartrate avatars)
 

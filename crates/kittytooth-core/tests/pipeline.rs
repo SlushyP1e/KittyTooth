@@ -275,6 +275,56 @@ async fn hrtovrchat_preset_exact_values() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn iron_heart_preset_exact_values() {
+    let l = Listener::new().await;
+    let (h, _) = start(
+        base_config(vec![target("t", l.port, Preset::IronHeart)]),
+        steady(20, 128, 469.0, 100),
+    );
+    let p = |n: &str| format!("/avatar/parameters/{n}");
+    assert!(
+        l.wait_for(Duration::from_secs(5), |l| l.last(&p("HR"))
+            == Some(OscType::Int(128)))
+            .await
+    );
+    let k = |n: &str| l.last(&p(n)).unwrap_or_else(|| panic!("missing {n}"));
+    assert_eq!(k("HR"), OscType::Int(128));
+    assert_eq!(k("floatHR"), f(((128.0f64 / 255.0) * 2.0 - 1.0) as f32));
+    assert_eq!(k("isHRConnected"), OscType::Bool(true));
+    assert_eq!(k("isHRReconnecting"), OscType::Bool(false));
+    assert_eq!(k("HRBattery"), OscType::Int(80));
+    assert_eq!(k("HRBatteryFloat"), f(0.8));
+    assert_eq!(k("HRTwitchUp"), OscType::Bool(false));
+    assert_eq!(k("HRTwitchDown"), OscType::Bool(false));
+    assert_eq!(k("HRActivity"), OscType::Int(0));
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| {
+            l.values(&p("isHRBeat")).contains(&OscType::Bool(true))
+                && l.values(&p("HeartBeatToggle")).len() >= 2
+        })
+        .await
+    );
+    let allowed = [
+        "HR",
+        "floatHR",
+        "isHRConnected",
+        "isHRReconnecting",
+        "isHRBeat",
+        "HeartBeatToggle",
+        "HRTwitchUp",
+        "HRTwitchDown",
+        "HRActivity",
+        "HRBattery",
+        "HRBatteryFloat",
+    ];
+    for (_, addr, _) in l.all() {
+        let name = addr.strip_prefix("/avatar/parameters/").expect("avatar param");
+        assert!(allowed.contains(&name), "unexpected {name}");
+    }
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vrcosc_preset_exact_values() {
     let l = Listener::new().await;
     let (h, _) = start(

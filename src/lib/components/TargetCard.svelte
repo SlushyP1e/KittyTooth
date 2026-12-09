@@ -23,6 +23,7 @@
   const PRESETS: { value: Preset; label: string }[] = [
     { value: "kitty_tooth", label: "KittyTooth" },
     { value: "hr_to_vrchat", label: "HRtoVRChat" },
+    { value: "iron_heart", label: "Iron Heart" },
     { value: "vrcosc", label: "VRCOSC" },
     { value: "custom", label: "Custom" },
   ];
