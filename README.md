@@ -53,9 +53,10 @@ beat-synced heart, and an OBS overlay.
 * **OSC presets**: KittyTooth, HRtoVRChat compatible, Iron Heart compatible, VRCOSC compatible,
   or fully custom. Multiple targets, OSCQuery discovery of VRChat, keepalive, strict 20 msg/s
   cap per target.
-* **Avatar-aware**: reads your current avatar's parameters from VRChat over OSCQuery and only
-  sends the ones it has. The OSC page shows every parameter live, whether your avatar has it
-  (and with the right type), and the current zone, which makes avatar setup easy to check.
+* **Avatar-aware**: reads your current avatar's parameters live from VRChat's per-avatar OSC
+  config and output log (OSCQuery is the fallback) and only sends the ones it has. The OSC page
+  shows every parameter live, whether your avatar has it (and with the right type), and the
+  current zone, which makes avatar setup easy to check.
 * **Triggers**: Bools that switch on above a BPM or zone, so your avatar can blush, sweat or
   steam when your heart rate climbs.
 * **VRChat chatbox** with a template (`{hr} bpm {heart}`), 2 s minimum interval, silent mode.
@@ -198,7 +199,9 @@ and drive the animation locally rather than relying on the 100 ms `BeatPulse`.
   on the **OSC** page; with *Use VRChat's port from OSCQuery* on, KittyTooth follows VRChat's
   port automatically.
 * Only parameters your current avatar has are sent to VRChat, once KittyTooth has read the
-  avatar over OSCQuery (until then, or if it can't, everything is sent).
+  avatar from VRChat's OSC config or OSCQuery (until then, or if it can't, everything is sent).
+  Switching avatars is noticed live from `/avatar/change` and VRChat's log, then everything is
+  re-sent for the new avatar.
 * A value is sent when it changes, plus a 1 s keepalive so VRChat picks it up after an avatar
   change or a late OSC enable. Never more than 20 messages per second per target; beats go
   first when the budget is tight.

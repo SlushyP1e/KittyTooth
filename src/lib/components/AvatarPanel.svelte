@@ -1,6 +1,7 @@
 <script lang="ts">
-  // VRChat avatar read over OSCQuery: status, the "only send what the avatar has" switch, the live
-  // zone and every parameter KittyTooth sends, matched against the avatar.
+  // VRChat avatar read from its OSCQuery server or per-avatar OSC config: status, the "only send
+  // what the avatar has" switch, the live zone and every parameter KittyTooth sends, matched
+  // against the avatar.
   import { app } from "../stores/app.svelte";
   import Toggle from "./Toggle.svelte";
   import Choice from "./Choice.svelte";
@@ -23,12 +24,16 @@
   const live = $derived(preview?.connected ?? false);
 
   const status = $derived.by(() => {
-    if (!app.config.osc.oscquery) return "OSCQuery is off, so the avatar can't be read.";
-    if (!s.vrchat) return "VRChat not found yet. Start VRChat and turn on OSC (Action Menu > Options > OSC).";
-    if (!avatar || (avatar.loading && avatar.fetched_ms == null)) return "Reading the avatar from VRChat...";
-    if (avatar.error) return avatar.error;
-    const when = avatar.fetched_ms ? `, read ${timeAgo(avatar.fetched_ms)}` : "";
-    return `${avatar.params} parameters on this avatar${when}.`;
+    if (avatar?.loading && avatar.fetched_ms == null) return "Reading the avatar from VRChat...";
+    if (avatar?.error) return avatar.error;
+    if (avatar?.fetched_ms) {
+      const when = `read ${timeAgo(avatar.fetched_ms)}`;
+      return `${avatar.params} parameters on this avatar, ${when}.`;
+    }
+    if (!s.vrchat) {
+      return "Waiting for VRChat. Start it and turn on OSC (Action Menu > Options > OSC); the avatar is read from its log and OSC config.";
+    }
+    return "Reading the avatar from VRChat...";
   });
 
   function short(a: string) {
@@ -48,7 +53,7 @@
     <div class="sctrl">
       <button
         class="btn small"
-        disabled={!s.vrchat || avatar?.loading}
+        disabled={avatar?.loading}
         onclick={() => app.run((a) => a.refreshAvatar())}
         title="Read the avatar's parameters from VRChat again">{avatar?.loading ? "Reading..." : "Refresh"}</button
       >

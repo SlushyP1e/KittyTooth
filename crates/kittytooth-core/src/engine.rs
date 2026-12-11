@@ -26,6 +26,7 @@ use crate::osc::oscquery::{self, AvatarInfo, OscQueryEvent, OscQueryHandle, Vrch
 use crate::osc::presets::{self, Metrics, ParamMsg, Role};
 use crate::osc::sender::{epoch_ms, OscLog, OscLogEntry, Outgoing, TargetSender, TargetStats};
 use crate::osc::triggers::{self, TriggerStatus};
+use crate::osc::vrchat::{self, VrchatEvent};
 use crate::osc::OscValue;
 use crate::processing::{Processor, SampleOutcome, SessionStats, MAX_VALID_BPM, MIN_VALID_BPM};
 use crate::sensor::{
@@ -156,7 +157,7 @@ pub struct Snapshot {
     pub sources: Vec<SlotStatus>,
     /// High or low heart rate alert showing right now.
     pub alert: Option<AlertStatus>,
-    /// The VRChat avatar read over OSCQuery (`None` while VRChat isn't found).
+    /// The VRChat avatar (read from its OSCQuery server or per-avatar OSC config).
     pub avatar: Option<AvatarSummary>,
     /// Heart rate triggers and whether each is on.
     pub triggers: Vec<TriggerStatus>,
@@ -318,6 +319,12 @@ pub struct EngineOptions {
     /// Treat this VRChat endpoint as found at start, as if OSCQuery discovery reported it
     /// (tests, and networks where mDNS is blocked).
     pub static_vrchat: Option<VrchatEndpoint>,
+    /// Watch VRChat's output log and per-avatar OSC configs for avatar changes and their
+    /// parameters. Off by default so tests don't pick up a developer's running VRChat; the app
+    /// turns it on.
+    pub watch_vrchat: bool,
+    /// VRChat's data folder (`…\LocalLow\VRChat\VRChat`). `None` auto-detects it.
+    pub vrchat_dir: Option<PathBuf>,
 }
 
 impl Default for EngineOptions {
@@ -328,6 +335,8 @@ impl Default for EngineOptions {
             ble_link_floor: Duration::from_secs(30),
             history_dir: None,
             static_vrchat: None,
+            watch_vrchat: false,
+            vrchat_dir: None,
         }
     }
 }
@@ -695,6 +704,12 @@ struct Engine {
     avatar_gen: u64,
     avatar_tx: mpsc::Sender<(u64, KtResult<AvatarInfo>)>,
     avatar_rx: mpsc::Receiver<(u64, KtResult<AvatarInfo>)>,
+    /// VRChat's data folder, for reading per-avatar OSC configs (when found).
+    avatar_dir: Option<PathBuf>,
+    /// Avatar switches reported by VRChat's output log.
+    vrchat_tx: mpsc::Sender<VrchatEvent>,
+    vrchat_rx: mpsc::Receiver<VrchatEvent>,
+    vrchat_watch: Option<tokio::task::JoinHandle<()>>,
     trigger_states: Vec<bool>,
 }
 
@@ -725,6 +740,7 @@ impl Engine {
         let (resolve_tx, resolve_rx) = mpsc::channel(16);
         let (oscq_tx, oscq_rx) = mpsc::channel(16);
         let (avatar_tx, avatar_rx) = mpsc::channel(4);
+        let (vrchat_tx, vrchat_rx) = mpsc::channel(8);
         let running = config.device.auto_connect;
         let processor = Processor::new(config.processing.smoothing);
         Self {
@@ -786,6 +802,10 @@ impl Engine {
             avatar_gen: 0,
             avatar_tx,
             avatar_rx,
+            avatar_dir: None,
+            vrchat_tx,
+            vrchat_rx,
+            vrchat_watch: None,
             trigger_states: Vec::new(),
             latency_sum_us: 0,
         }
@@ -800,6 +820,12 @@ impl Engine {
         }
         self.snap.max_hr = self.config.zones.max_hr();
         self.apply_oscquery().await;
+        self.avatar_dir = self.opts.vrchat_dir.clone().or_else(vrchat::data_dir);
+        if self.opts.watch_vrchat {
+            if let Some(dir) = self.avatar_dir.clone() {
+                self.vrchat_watch = Some(vrchat::spawn_watcher(dir, self.vrchat_tx.clone()));
+            }
+        }
         if let Some(ep) = self
             .opts
             .static_vrchat
@@ -835,6 +861,7 @@ impl Engine {
                 Some(s) = self.adapter_rx.recv() => self.on_adapter(s),
                 Some(r) = self.resolve_rx.recv() => self.on_resolved(r),
                 Some(e) = self.oscq_rx.recv() => self.on_oscquery(e),
+                Some(e) = self.vrchat_rx.recv() => self.on_vrchat_event(e),
                 Some(a) = self.avatar_rx.recv() => self.on_avatar(a),
                 _ = tokio::time::sleep_until(wake.into()) => self.on_timers(Instant::now()),
                 _ = tick.tick() => self.on_tick(Instant::now()),
@@ -1989,11 +2016,54 @@ impl Engine {
 
     // ---------- VRChat avatar ----------
 
-    /// Reads the avatar's parameters from VRChat's OSCQuery server after `delay`.
+    /// Reads the current avatar's parameters after `delay`, from its OSC config file when one is
+    /// known, with VRChat's OSCQuery tree as the fallback.
     fn fetch_avatar(&mut self, delay: Duration) {
-        let Some(ep) = self.snap.vrchat.clone() else {
+        let id = self.avatar.as_ref().and_then(|a| a.id.clone());
+        self.refresh_avatar(id, None, delay);
+    }
+
+    /// VRChat switched avatars (reported over OSCQuery or its output log).
+    fn on_avatar_change(&mut self, id: Option<String>, name: Option<String>) {
+        tracing::info!(?id, ?name, "avatar changed; resending all parameters");
+        // Until the new avatar is read, send everything (VRChat ignores unknown names).
+        self.avatar = None;
+        for s in &mut self.senders {
+            s.invalidate();
+        }
+        self.disconnect_sent = false;
+        self.emit_osc(Instant::now(), true, false);
+        self.refresh_avatar(id, name, AVATAR_CHANGE_DELAY);
+    }
+
+    fn on_vrchat_event(&mut self, e: VrchatEvent) {
+        match e {
+            VrchatEvent::AvatarSwitch(name) => {
+                // A published avatar already has a config, so the name is enough and VRChat's
+                // `/avatar/change` (with the id) can be missed. Avatars without one (Build &
+                // Test, or a config VRChat is still writing) are left to OSCQuery when it is
+                // available; without it, take the switch and retry the config with everything
+                // being sent in the meantime.
+                let known = self
+                    .avatar_dir
+                    .as_ref()
+                    .is_some_and(|d| vrchat::read_avatar_config_by_name(d, &name).is_some());
+                if known || self.snap.vrchat.is_none() {
+                    self.on_avatar_change(None, Some(name));
+                }
+            }
+        }
+    }
+
+    /// Reads an avatar's parameters, retrying while VRChat finishes loading it. A known id or
+    /// log-reported name is looked up in VRChat's per-avatar OSC configs first (they list exactly
+    /// what VRChat accepts); OSCQuery remains the fallback for avatars without a config.
+    fn refresh_avatar(&mut self, id: Option<String>, name: Option<String>, delay: Duration) {
+        let query = self.snap.vrchat.as_ref().map(|v| v.query);
+        let dir = self.avatar_dir.clone();
+        if query.is_none() && dir.is_none() {
             return;
-        };
+        }
         self.avatar_gen += 1;
         let gen = self.avatar_gen;
         self.snap.avatar.get_or_insert_with(Default::default).loading = true;
@@ -2001,21 +2071,51 @@ impl Engine {
         let tx = self.avatar_tx.clone();
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
-            // VRChat fills in a new avatar's tree as it loads: retry an empty or failed read.
-            let mut res = oscquery::fetch_avatar(ep.query).await;
-            for _ in 0..AVATAR_RETRIES {
-                if matches!(&res, Ok(a) if !a.params.is_empty()) {
-                    break;
+            // Without OSCQuery there is no id to go on: the log still says which avatar is worn,
+            // so Refresh and startup reads work from the config alone.
+            let name = match name {
+                None if id.is_none() && query.is_none() => dir.as_deref().and_then(vrchat::last_local_avatar),
+                name => name,
+            };
+            let mut error = None;
+            for attempt in 0..=AVATAR_RETRIES {
+                // VRChat writes the config when an avatar is first worn; retry while it lands.
+                if let Some(dir) = &dir {
+                    let cfg = match (&id, &name) {
+                        (Some(id), _) => vrchat::read_avatar_config(dir, id),
+                        (None, Some(name)) => vrchat::read_avatar_config_by_name(dir, name),
+                        (None, None) => None,
+                    };
+                    if let Some(cfg) = cfg {
+                        if !cfg.params.is_empty() {
+                            let _ = tx.send((gen, Ok(cfg.into_info()))).await;
+                            return;
+                        }
+                    }
+                    error = Some("no OSC config for this avatar".to_string());
                 }
-                tokio::time::sleep(AVATAR_RETRY_AFTER).await;
-                res = oscquery::fetch_avatar(ep.query).await;
+                // VRChat fills in a new avatar's OSCQuery tree as it loads.
+                if let Some(query) = query {
+                    match oscquery::fetch_avatar(query).await {
+                        Ok(a) if !a.params.is_empty() => {
+                            let _ = tx.send((gen, Ok(a))).await;
+                            return;
+                        }
+                        Ok(_) => error = Some("VRChat listed no parameters for this avatar".into()),
+                        Err(e) => error = Some(e.to_string()),
+                    }
+                }
+                if attempt < AVATAR_RETRIES {
+                    tokio::time::sleep(AVATAR_RETRY_AFTER).await;
+                }
             }
-            let _ = tx.send((gen, res)).await;
+            let message = error.unwrap_or_else(|| "avatar not found".into());
+            let _ = tx.send((gen, Err(KtError::Parse(message)))).await;
         });
     }
 
     fn on_avatar(&mut self, (gen, res): (u64, KtResult<AvatarInfo>)) {
-        if gen != self.avatar_gen || self.snap.vrchat.is_none() {
+        if gen != self.avatar_gen {
             return;
         }
         // VRChat always lists its built-in parameters, so an empty list means "not known yet",
@@ -2045,9 +2145,7 @@ impl Engine {
                 tracing::info!(error = %e, "could not read the VRChat avatar");
                 self.avatar = None;
                 AvatarSummary {
-                    error: Some(format!(
-                        "Couldn't read the avatar from VRChat ({e}), so everything is sent."
-                    )),
+                    error: Some(format!("Couldn't read the avatar ({e}), so everything is sent.")),
                     ..Default::default()
                 }
             }
@@ -2395,17 +2493,7 @@ impl Engine {
                     self.apply_vrchat_override();
                 }
             }
-            OscQueryEvent::AvatarChanged => {
-                tracing::info!("avatar changed; resending all parameters");
-                // Until the new avatar is read, send everything (VRChat ignores unknown names).
-                self.avatar = None;
-                for s in &mut self.senders {
-                    s.invalidate();
-                }
-                self.disconnect_sent = false;
-                self.emit_osc(Instant::now(), true, false);
-                self.fetch_avatar(AVATAR_CHANGE_DELAY);
-            }
+            OscQueryEvent::AvatarChanged(id) => self.on_avatar_change(id, None),
         }
         self.update_target_status();
         self.dirty = true;
@@ -2578,6 +2666,9 @@ impl Engine {
         self.mark_invalid(Instant::now());
         let _ = self.backend.stop_scan().await;
         self.oscq = None;
+        if let Some(t) = self.vrchat_watch.take() {
+            t.abort();
+        }
     }
 }
 
@@ -2595,7 +2686,9 @@ fn target_messages(
     msgs.extend_from_slice(trig);
     if filter_on && s.vrchat {
         if let Some(params) = avatar {
-            msgs.retain(|p| !p.address.starts_with(crate::osc::AVATAR_PREFIX) || params.contains_key(&p.address));
+            msgs.retain(|p| {
+                !p.address.starts_with(crate::osc::AVATAR_PREFIX) || params.contains_key(&p.address)
+            });
         }
     }
     msgs

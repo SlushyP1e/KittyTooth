@@ -9,7 +9,9 @@
 //!   that port; otherwise (or if nothing is found) the manual port is used.
 //! * Avatar parameters: VRChat's own OSCQuery tree lists the current avatar's parameters
 //!   under `/avatar/parameters` (with their OSC types) and the avatar id at `/avatar/change`.
-//!   [`fetch_avatar`] reads it so the engine can send only what the avatar actually has.
+//!   [`fetch_avatar`] reads it so the engine can send only what the avatar actually has. This is
+//!   the fallback when VRChat's per-avatar OSC config file isn't available (see
+//!   [`super::vrchat`]).
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -111,7 +113,8 @@ pub async fn fetch_avatar(query: SocketAddr) -> KtResult<AvatarInfo> {
 pub enum OscQueryEvent {
     VrchatFound(VrchatEndpoint),
     VrchatLost(String),
-    AvatarChanged,
+    /// VRChat reported a new avatar; the id is included when the message carried it.
+    AvatarChanged(Option<String>),
 }
 
 /// Running OSCQuery services. Dropping it stops everything.
@@ -219,10 +222,14 @@ async fn serve_http(listener: TcpListener, name: String, osc_port: u16) {
     }
 }
 
-fn contains_avatar_change(p: &rosc::OscPacket) -> bool {
+fn avatar_change_id(p: &rosc::OscPacket) -> Option<Option<String>> {
     match p {
-        rosc::OscPacket::Message(m) => m.addr == "/avatar/change",
-        rosc::OscPacket::Bundle(b) => b.content.iter().any(contains_avatar_change),
+        rosc::OscPacket::Message(m) if m.addr == "/avatar/change" => Some(match m.args.first() {
+            Some(rosc::OscType::String(id)) if !id.is_empty() => Some(id.clone()),
+            _ => None,
+        }),
+        rosc::OscPacket::Bundle(b) => b.content.iter().find_map(avatar_change_id),
+        _ => None,
     }
 }
 
@@ -233,8 +240,10 @@ async fn serve_osc(sock: UdpSocket, events: mpsc::Sender<OscQueryEvent>) {
             continue;
         };
         if let Ok((_, pkt)) = rosc::decoder::decode_udp(&buf[..n]) {
-            if contains_avatar_change(&pkt) && events.send(OscQueryEvent::AvatarChanged).await.is_err() {
-                return;
+            if let Some(id) = avatar_change_id(&pkt) {
+                if events.send(OscQueryEvent::AvatarChanged(id)).await.is_err() {
+                    return;
+                }
             }
         }
     }
@@ -410,7 +419,7 @@ mod tests {
         let ev = tokio::time::timeout(Duration::from_secs(2), rx.recv())
             .await
             .unwrap();
-        assert_eq!(ev, Some(OscQueryEvent::AvatarChanged));
+        assert_eq!(ev, Some(OscQueryEvent::AvatarChanged(Some("avtr_x".into()))));
     }
 
     /// Shape of VRChat's `/avatar` node: nested folders for names with slashes, `T` for bools,

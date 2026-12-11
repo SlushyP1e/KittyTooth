@@ -5,6 +5,7 @@ pub mod oscquery;
 pub mod presets;
 pub mod sender;
 pub mod triggers;
+pub mod vrchat;
 
 use serde::Serialize;
 
@@ -80,10 +81,7 @@ pub fn normalize_address(input: &str) -> KtResult<String> {
 #[derive(Debug, Clone)]
 pub enum AddressPattern {
     Exact(String),
-    Pattern {
-        regex: regex::Regex,
-        full_path: bool,
-    },
+    Pattern { regex: regex::Regex, full_path: bool },
 }
 
 impl AddressPattern {
@@ -136,8 +134,7 @@ pub fn parse_address_pattern(input: &str) -> KtResult<AddressPattern> {
             return Err(KtError::InvalidOscAddress(input.to_string()));
         }
         let full_path = pat.starts_with('/') || pat.starts_with("^/");
-        let regex = regex::Regex::new(pat)
-            .map_err(|_| KtError::InvalidOscAddress(input.to_string()))?;
+        let regex = regex::Regex::new(pat).map_err(|_| KtError::InvalidOscAddress(input.to_string()))?;
         return Ok(AddressPattern::Pattern { regex, full_path });
     }
     let is_pattern = s.chars().any(|c| {
@@ -155,8 +152,7 @@ pub fn parse_address_pattern(input: &str) -> KtResult<AddressPattern> {
     } else {
         glob_to_regex(s)
     };
-    let regex =
-        regex::Regex::new(&pat).map_err(|_| KtError::InvalidOscAddress(input.to_string()))?;
+    let regex = regex::Regex::new(&pat).map_err(|_| KtError::InvalidOscAddress(input.to_string()))?;
     Ok(AddressPattern::Pattern { regex, full_path })
 }
 

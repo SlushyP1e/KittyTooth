@@ -335,15 +335,25 @@ linked from <https://developers.hyperate.io/>, whose live demo uses the same pro
 
 ## Avatar-aware sending and triggers
 
-* **Where the parameter list comes from.** VRChat's own OSCQuery server lists the current
-  avatar's parameters under `/avatar/parameters` (nested folders for names with slashes; types
-  `i`, `f`, `T`) and the avatar id at `/avatar/change`. KittyTooth already finds that server over
-  mDNS for the OSC port, so it reads `/avatar` from the same address. It uses each node's
-  `FULL_PATH` and rebuilds the path from names only if a server leaves it out.
-* **When it is read.** When VRChat is found, ~0.5 s after VRChat sends `/avatar/change` (which it
-  already sends us because our own OSCQuery tree lists that path), and on *Refresh*. An empty or
-  failed read is retried 3 times, 1.5 s apart, because a new avatar's tree fills in as it loads.
-  No polling.
+* **Where the parameter list comes from.** The current avatar's parameters are read from
+  VRChat's per-avatar OSC config (`…\LocalLow\VRChat\VRChat\OSC\{userId}\Avatars\{avatarId}.json`)
+  when one exists, with VRChat's OSCQuery tree as the fallback. The config lists every writable
+  parameter (`input.address`, with `Int`/`Bool`/`Float`) and the avatar's id and name. OSCQuery
+  lists the same tree under `/avatar/parameters` (nested folders for names with slashes; types
+  `i`, `f`, `T`); its `FULL_PATH` is used, with the path rebuilt from names only if a server
+  leaves it out.
+* **When it is read.** Live: a small watcher tails the newest VRChat output log for
+  `[Behaviour] Switching … to avatar <name>` and watches `/avatar/change`. Only the local
+  player's switch lines count; the local display name is read from
+  `[Behaviour] Initialized PlayerAPI "…" is local`, because the same line is written for other
+  players. The id from `/avatar/change` reads that avatar's config directly; a log name is
+  matched against the configs' `name` field, which also covers switching back to an avatar whose
+  config already exists. Build & Test avatars have no config, so OSCQuery remains the fallback.
+  At startup the last local switch in the existing log is read too. Empty or failed reads are
+  retried 3 times, 1.5 s apart while the avatar loads.
+* **Changing presets applies immediately.** A preset is part of `OscTarget`; changing it flows
+  through the normal config save, rebuilds the senders and force-emits the new preset's
+  parameters without restarting the app.
 * **Fail open.** Filtering only happens with a successfully read, non-empty list. VRChat always
   lists its built-in parameters (`VRMode`, `AFK`, ...), so an empty list means "not known", never
   "this avatar has nothing". Until then, on errors, and right after an avatar change, everything

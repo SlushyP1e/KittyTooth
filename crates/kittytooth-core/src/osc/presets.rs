@@ -300,11 +300,7 @@ fn custom(
         let value = convert(metric_value(c.metric, m, norm), c.kind);
         let role = metric_role(c.metric);
         match pat {
-            AddressPattern::Exact(address) => out.push(ParamMsg {
-                address,
-                value,
-                role,
-            }),
+            AddressPattern::Exact(address) => out.push(ParamMsg { address, value, role }),
             AddressPattern::Pattern { .. } => {
                 let Some(params) = avatar else {
                     continue;
@@ -693,7 +689,10 @@ mod tests {
                 "/avatar/parameters/HR_1",
             ]
         );
-        assert_eq!(get(&v, "/avatar/parameters/MyHeartBeat").value, OscValue::Bool(true));
+        assert_eq!(
+            get(&v, "/avatar/parameters/MyHeartBeat").value,
+            OscValue::Bool(true)
+        );
         assert_eq!(get(&v, "/avatar/parameters/HR_1").value, OscValue::Int(128));
         // Without an avatar, patterns produce no messages.
         assert!(messages_with_avatar(&t, &metrics(), None).is_empty());

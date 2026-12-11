@@ -149,6 +149,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             factory,
             EngineOptions {
                 history_dir: Some(history_dir),
+                watch_vrchat: true,
                 ..Default::default()
             },
         )

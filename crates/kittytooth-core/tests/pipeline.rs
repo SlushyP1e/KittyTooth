@@ -419,6 +419,37 @@ async fn multiple_targets_receive_their_own_preset() {
     h.shutdown().await;
 }
 
+/// Changing a target's preset in the running app switches the parameters it sends without a
+/// restart (the old preset's messages must stop and the new one's must arrive).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changing_a_preset_applies_immediately() {
+    let l = Listener::new().await;
+    let cfg = base_config(vec![target("t", l.port, Preset::KittyTooth)]);
+    let (h, _) = start(cfg, steady(400, 80, 750.0, 50));
+    assert!(
+        l.wait_for(Duration::from_secs(5), |l| l.last(&format!("{KT}HR"))
+            == Some(OscType::Int(80)))
+            .await
+    );
+
+    let mut cfg = h.config();
+    cfg.osc.targets[0].preset = Preset::HrToVrchat;
+    h.set_config(cfg).await.unwrap();
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| l.last("/avatar/parameters/HR")
+            == Some(OscType::Int(80)))
+            .await,
+        "new preset's parameters arrive after the switch"
+    );
+    let from = l.len();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(
+        l.all()[from..].iter().all(|(_, a, _)| !a.starts_with(KT)),
+        "old preset's parameters stop"
+    );
+    h.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disconnect_sends_connected_false_once_and_holds() {
     let l = Listener::new().await;
@@ -1167,6 +1198,115 @@ async fn avatar_filter_sends_only_the_avatars_parameters_and_triggers() {
         "unexpected after the read: {sent:?}"
     );
     h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn avatar_switches_are_read_from_vrchat_files() {
+    // VRChat's config for an avatar that is about to be worn: only the params it accepts.
+    let dir = std::env::temp_dir().join(format!("kt-vrchat-pipeline-{}", uuid::Uuid::new_v4()));
+    let avatars = dir.join("OSC").join("usr_test").join("Avatars");
+    std::fs::create_dir_all(&avatars).unwrap();
+    std::fs::write(
+        avatars.join("avtr_file.json"),
+        r#"{
+            "id":"avtr_file","name":"File Avatar",
+            "parameters":[
+                {"name":"KittyTooth/HR","input":{"address":"/avatar/parameters/KittyTooth/HR","type":"Int"}},
+                {"name":"KittyTooth/Normalized","input":{"address":"/avatar/parameters/KittyTooth/Normalized","type":"Float"}},
+                {"name":"KittyTooth/Connected","input":{"address":"/avatar/parameters/KittyTooth/Connected","type":"Bool"}},
+                {"name":"VelocityX","output":{"address":"/avatar/parameters/VelocityX","type":"Float"}}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let log = dir.join("output_log_test.txt");
+    std::fs::write(&log, "2026.01.01 00:00:00 Log - starting\n").unwrap();
+
+    let l = Listener::new().await;
+    // OSCQuery still supplies the endpoint (so the target counts as VRChat), but the avatar
+    // params come from the file after the log says the avatar changed.
+    let server = FakeVrchat::new(avatar_tree(
+        "avtr_server",
+        &[("KittyTooth/HR", "i"), ("KittyTooth/Connected", "T")],
+    ))
+    .await;
+    let mut cfg = vrchat_config();
+    cfg.osc.max_rate = 10;
+    let backend = Arc::new(MockBackend::new(vec![MockDevice::scripted(
+        "test:1",
+        "Test Strap",
+        steady(700, 110, 545.0, 50),
+    )]));
+    let h = engine::start(
+        cfg,
+        None,
+        backend,
+        EngineOptions {
+            mdns: false,
+            ble_link_floor: Duration::ZERO,
+            static_vrchat: Some(VrchatEndpoint {
+                service: "VRChat-Client-TEST._oscjson._tcp.local.".into(),
+                ip: "127.0.0.1".parse().unwrap(),
+                port: l.port,
+                local: true,
+                query: server.addr,
+            }),
+            watch_vrchat: true,
+            vrchat_dir: Some(dir.clone()),
+            ..Default::default()
+        },
+    );
+    assert!(
+        until_snap(&h, Duration::from_secs(4), |s| s.avatar.as_ref().is_some_and(
+            |a| a.id.as_deref() == Some("avtr_server") && a.fetched_ms.is_some()
+        ))
+        .await
+    );
+    // Normalized is skipped while the server-reported avatar lacks it.
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| l.last(&format!("{KT}HR"))
+            == Some(OscType::Int(110)))
+            .await
+    );
+    // Once the server-reported avatar settles, the filter skips Normalized (it lacks it).
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let from = l.len();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(
+        l.all()[from..]
+            .iter()
+            .all(|(_, a, _)| a != &format!("{KT}Normalized")),
+        "Normalized is not sent while the avatar lacks it"
+    );
+
+    // VRChat's log reports the switch; the config file has the new avatar's parameters.
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    writeln!(
+        f,
+        "2026.01.01 00:00:05 Log        -  [Behaviour] Switching Me to avatar File Avatar"
+    )
+    .unwrap();
+    drop(f);
+
+    assert!(
+        until_snap(&h, Duration::from_secs(5), |s| s.avatar.as_ref().is_some_and(
+            |a| a.id.as_deref() == Some("avtr_file") && a.fetched_ms.is_some()
+        ))
+        .await,
+        "the log avatar switch is read from the OSC config"
+    );
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| l.all()[from..]
+            .iter()
+            .any(|(_, a, _)| a == &format!("{KT}Normalized")))
+            .await,
+        "the new avatar's parameters are sent after the switch"
+    );
+    let p = h.osc_preview().await.unwrap();
+    assert_eq!(p.avatar_params.len(), 3, "only writable parameters are listed");
+    h.shutdown().await;
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
