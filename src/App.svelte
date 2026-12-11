@@ -71,17 +71,21 @@
           : "idle",
   );
   const enabledTargets = $derived(app.config.osc.targets.filter((t) => t.enabled).length);
+  // Same list the Devices page shows: demo sensors only count while they're shown.
+  const visibleDevices = $derived(
+    app.config.device.demo_device ? app.devices : app.devices.filter((d) => !d.demo),
+  );
   const groups = $derived([
     {
       label: "Sensor",
       items: [
         { id: "live", label: "Live", dot: sensorDot, count: null as number | null },
-        { id: "source", label: "Source", dot: sensorDot, count: null },
+        { id: "source", label: "Source", dot: sensorDot, count: s.sources.length },
         {
           id: "devices",
           label: "Devices",
           dot: s.device && (s.source === "ble" || s.source === "demo") ? sensorDot : ("idle" as Dot),
-          count: s.scanning ? app.devices.length : null,
+          count: visibleDevices.length,
         },
       ],
     },
