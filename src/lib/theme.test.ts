@@ -47,7 +47,8 @@ describe("theme", () => {
 
 // WCAG AA for small text: every text colour on every background tone, in both themes.
 describe("theme contrast", () => {
-  const css = readFileSync(join(__dirname, "..", "tokens.css"), "utf8");
+  // Normalise CRLF checkouts (Windows) so the literal selector below still matches.
+  const css = readFileSync(join(__dirname, "..", "tokens.css"), "utf8").replace(/\r\n/g, "\n");
   const block = (selector: string): Record<string, string> => {
     const start = css.indexOf(selector);
     const body = css.slice(start, css.indexOf("}", start));
