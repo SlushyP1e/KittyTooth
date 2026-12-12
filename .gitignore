@@ -12,3 +12,7 @@ node_modules/
 .vite/
 coverage/
 test-builds/
+/out
+.claude/
+# Stray file from `command > nul` in a POSIX shell on Windows.
+nul
