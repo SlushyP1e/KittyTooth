@@ -29,7 +29,10 @@ describe("steamVrStatus", () => {
     expect(s("not_running")).toMatchObject({ label: "SteamVR not running", tone: "off" });
     expect(s("not_installed").label).toBe("SteamVR not found");
     expect(s("connected")).toMatchObject({ tone: "ok", help: "SteamVR 2.15.6" });
-    expect(s("connected", "The overlay could not be shown").tone).toBe("warn");
+    expect(s("connected", "The overlay could not be shown")).toMatchObject({
+      tone: "warn",
+      help: "The overlay could not be shown KittyTooth keeps trying.",
+    });
     expect(s("error", "Boom.").help).toBe("Boom. KittyTooth keeps trying.");
     expect(s("off").tone).toBe("off");
   });

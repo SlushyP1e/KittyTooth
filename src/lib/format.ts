@@ -122,7 +122,7 @@ export function steamVrStatus(s: SteamVrStatus): StatusView & { help: string } {
       return { label: "SteamVR not running", tone: "off", help: "Connects by itself when SteamVR starts." };
     case "connected":
       return s.message
-        ? { label: "Connected", tone: "warn", help: s.message }
+        ? { label: "Connected", tone: "warn", help: `${s.message} KittyTooth keeps trying.` }
         : { label: "Connected", tone: "ok", help: s.version ? `SteamVR ${s.version}` : "Connected to SteamVR." };
     case "error":
       return {

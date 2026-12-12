@@ -32,6 +32,18 @@ pub const ROLE_RIGHT_HAND: i32 = 2;
 pub const EVENT_QUIT: u32 = 700;
 pub const OVERLAY_ERROR_KEY_IN_USE: i32 = 17;
 
+/// Plain-language text for a SteamVR overlay return code. Only the codes seen in the wild are
+/// named; the rest are reported as the temporary problems they usually are, because the overlay
+/// is rebuilt and retried on its own.
+fn overlay_error(rc: i32) -> String {
+    match rc {
+        OVERLAY_ERROR_KEY_IN_USE => {
+            "SteamVR says that overlay name is already taken by another application".to_string()
+        }
+        _ => format!("SteamVR had a temporary problem (code {rc})"),
+    }
+}
+
 const CLIENT_CORE_VERSION: &CStr = c"IVRClientCore_003";
 const SYSTEM_VERSION: &CStr = c"IVRSystem_026";
 const OVERLAY_VERSION: &CStr = c"IVROverlay_028";
@@ -462,7 +474,7 @@ impl Session {
         if rc == 0 {
             Ok(h)
         } else {
-            Err(format!("SteamVR overlay error {rc}"))
+            Err(overlay_error(rc))
         }
     }
 
@@ -497,7 +509,7 @@ impl Session {
         if rc == 0 {
             Ok(())
         } else {
-            Err(format!("SteamVR overlay error {rc}"))
+            Err(overlay_error(rc))
         }
     }
 
@@ -516,7 +528,7 @@ impl Session {
         if rc == 0 {
             Ok(())
         } else {
-            Err(format!("SteamVR overlay error {rc}"))
+            Err(overlay_error(rc))
         }
     }
 }
@@ -524,6 +536,14 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_errors_read_as_plain_language() {
+        assert!(overlay_error(OVERLAY_ERROR_KEY_IN_USE).contains("already taken"));
+        let temp = overlay_error(23);
+        assert!(temp.contains("temporary problem"), "{temp}");
+        assert!(temp.contains("23"), "{temp}");
+    }
 
     fn json_path(p: &Path) -> String {
         serde_json::to_string(&p.display().to_string()).unwrap()
