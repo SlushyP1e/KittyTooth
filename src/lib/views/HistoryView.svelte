@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { app } from "../stores/app.svelte";
   import Toggle from "../components/Toggle.svelte";
   import Choice from "../components/Choice.svelte";
@@ -15,12 +16,87 @@
   let loadingId = $state<string | null>(null);
   let confirmDelete = $state(false);
   let dir = $state(1);
+  // Multi-select in the list: shift-click extends from the anchor, ctrl/cmd-click toggles.
+  const sel = new SvelteSet<string>();
+  let anchor = $state<string | null>(null);
+  let confirmBulkDelete = $state(false);
   const h = $derived(app.config.history);
   const totalBytes = $derived((list ?? []).reduce((a, s) => a + s.bytes, 0));
+  const selCount = $derived(sel.size);
 
   async function refresh() {
     const r = await app.run((a) => a.listSessions());
-    if (r) list = r;
+    if (r) {
+      list = r;
+      // Drop selections whose session is gone (deleted or pruned elsewhere).
+      if (sel.size) {
+        const ids = new Set(r.map((s) => s.id));
+        for (const id of [...sel]) if (!ids.has(id)) sel.delete(id);
+        if (!sel.size) confirmBulkDelete = false;
+      }
+    }
+  }
+
+  function clearSel() {
+    sel.clear();
+    confirmBulkDelete = false;
+  }
+
+  /** Plain click opens; shift-click selects a range; ctrl/cmd-click toggles one row. */
+  function rowClick(e: MouseEvent, s: SessionSummary, index: number) {
+    const l = list ?? [];
+    if (e.shiftKey) {
+      const a = anchor ? l.findIndex((x) => x.id === anchor) : -1;
+      if (a >= 0) {
+        const [lo, hi] = a < index ? [a, index] : [index, a];
+        for (let i = lo; i <= hi; i++) sel.add(l[i].id);
+      } else {
+        sel.add(s.id);
+      }
+      confirmBulkDelete = false;
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      if (sel.has(s.id)) sel.delete(s.id);
+      else sel.add(s.id);
+      anchor = s.id;
+      confirmBulkDelete = false;
+      return;
+    }
+    anchor = s.id;
+    if (sel.size) clearSel();
+    void open(s.id);
+  }
+
+  async function exportSelected() {
+    const ids = (list ?? []).filter((s) => sel.has(s.id)).map((s) => s.id);
+    if (!ids.length) return;
+    let ok = 0;
+    for (const id of ids) {
+      const p = await app.run((a) => a.exportSession(id));
+      if (p) ok++;
+    }
+    if (ok) app.toast({ kind: "success", title: ok === 1 ? "Session exported" : `${ok} sessions exported` });
+    if (ok < ids.length) app.toast({ kind: "error", title: `${ids.length - ok} export${ids.length - ok === 1 ? "" : "s"} failed` });
+  }
+
+  async function removeSelected() {
+    const all = (list ?? []).filter((s) => sel.has(s.id));
+    const ids = all.filter((s) => !s.active).map((s) => s.id);
+    const skipped = all.length - ids.length;
+    if (!ids.length) return;
+    let last: SessionSummary[] | null = null;
+    for (const id of ids) {
+      const r = await app.run((a) => a.deleteSession(id));
+      if (r) last = r;
+    }
+    if (last) list = last;
+    clearSel();
+    app.toast({
+      kind: "success",
+      title: ids.length === 1 ? "Session deleted" : `${ids.length} sessions deleted`,
+      message: skipped ? `${skipped} still recording ${skipped === 1 ? "was" : "were"} kept` : undefined,
+    });
   }
 
   async function open(id: string) {
@@ -30,6 +106,7 @@
     if (s) {
       dir = 1;
       confirmDelete = false;
+      confirmBulkDelete = false;
       selected = s;
       document.getElementById("main-content")?.scrollTo({ top: 0 });
     }
@@ -39,6 +116,7 @@
     dir = -1;
     selected = null;
     confirmDelete = false;
+    confirmBulkDelete = false;
   }
 
   async function exportCsv() {
@@ -232,15 +310,34 @@
                 {list.length === 1 ? "session" : "sessions"} saved on this computer{/if}
             </p>
           </div>
+          {#if selCount}
+            <div class="row bulk">
+              <span class="selcount mono" role="status">{selCount} selected</span>
+              <button class="btn" onclick={exportSelected}>Export selection</button>
+              {#if confirmBulkDelete}
+                <button class="btn danger" onclick={removeSelected}>Delete for good</button>
+                <button class="btn quiet" onclick={() => (confirmBulkDelete = false)}>Keep</button>
+              {:else}
+                <button class="btn danger" onclick={() => (confirmBulkDelete = true)}>Delete selection</button>
+              {/if}
+              <button class="btn quiet" onclick={clearSel}>Clear</button>
+            </div>
+          {/if}
         </header>
 
         <div class="section">
           <h2 class="section-label">Sessions</h2>
           {#if list && list.length}
             <ul class="hairlist">
-              {#each list as s (s.id)}
+              {#each list as s, i (s.id)}
                 <li>
-                  <button class="session" onclick={() => open(s.id)} aria-busy={loadingId === s.id}>
+                  <button
+                    class="session"
+                    class:selected={sel.has(s.id)}
+                    aria-pressed={sel.has(s.id)}
+                    onclick={(e) => rowClick(e, s, i)}
+                    aria-busy={loadingId === s.id}>
+
                     <span class="stext">
                       <span class="slabel">
                         {formatDay(s.start_ms)}
@@ -370,6 +467,18 @@
   }
   .session[aria-busy="true"] {
     opacity: 0.6;
+  }
+  .session.selected {
+    background: color-mix(in srgb, var(--card), var(--pink) 7%);
+    box-shadow: inset 3px 0 0 var(--pink);
+  }
+  .bulk {
+    align-self: center;
+  }
+  .selcount {
+    font-size: 12px;
+    color: var(--muted);
+    margin-right: var(--s2);
   }
   .when {
     margin-left: var(--s1);

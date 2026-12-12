@@ -317,3 +317,26 @@ test("history lists saved sessions and opens one with graphs, zones and alerts",
   await expect(page.getByText("3 sessions saved on this computer")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("history multi-selects sessions with shift-click and exports or deletes the selection", async ({ page }) => {
+  const errors = trackErrors(page);
+  await page.goto("/#/history");
+  const rows = page.locator("button.session");
+  await expect(rows).toHaveCount(4);
+  // Ctrl-click picks one row, shift-click extends the selection to a range.
+  await rows.nth(0).click({ modifiers: ["Control"] });
+  await rows.nth(2).click({ modifiers: ["Shift"] });
+  await expect(page.getByText("3 selected")).toBeVisible();
+  await expect(rows.nth(0)).toHaveAttribute("aria-pressed", "true");
+  await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "true");
+  await expect(rows.nth(3)).toHaveAttribute("aria-pressed", "false");
+  // Bulk export writes one file per selected session.
+  await page.getByRole("button", { name: "Export selection" }).click();
+  await expect(page.getByText("3 sessions exported")).toBeVisible();
+  // Bulk delete needs the same second, explicit click as a single delete.
+  await page.getByRole("button", { name: "Delete selection" }).click();
+  await page.getByRole("button", { name: "Delete for good" }).click();
+  await expect(page.getByText("1 session saved on this computer")).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
