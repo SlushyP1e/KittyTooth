@@ -491,9 +491,14 @@ impl Session {
         unsafe { (self.ovl().set_overlay_transform_tracked_device_relative)(h, device, m) };
     }
 
-    pub fn show(&self, h: OverlayHandle) {
+    pub fn show(&self, h: OverlayHandle) -> Result<(), String> {
         // SAFETY: valid table.
-        unsafe { (self.ovl().show_overlay)(h) };
+        let rc = unsafe { (self.ovl().show_overlay)(h) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(format!("SteamVR overlay error {rc}"))
+        }
     }
 
     pub fn hide(&self, h: OverlayHandle) {

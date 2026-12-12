@@ -38,6 +38,8 @@ const OFF_TICK: Duration = Duration::from_secs(1);
 const MIN_REDRAW: Duration = Duration::from_millis(250);
 /// Controller indices can change when a controller reconnects; look them up this often.
 const REATTACH_EVERY: Duration = Duration::from_secs(1);
+/// How long to wait before rebuilding the overlays after a SteamVR overlay error.
+const OVERLAY_RETRY: Duration = Duration::from_secs(2);
 
 /// Main loop tick while the wrist fade is running (smooth fades, ~40 Hz).
 const FADE_TICK: Duration = Duration::from_millis(25);
@@ -288,8 +290,12 @@ impl Worker {
 
             let view = view_of(&self.snapshot.borrow());
             if let Err(msg) = c.sync_overlay(&cfg, view) {
-                tracing::warn!(error = %msg, "SteamVR overlay problem");
-                c.error = Some(format!("The overlay could not be shown: {msg}"));
+                // Retries keep failing with the same message; log each distinct one once.
+                let full = format!("The overlay could not be shown: {msg}");
+                if c.error.as_deref() != Some(&full) {
+                    tracing::warn!(error = %msg, "SteamVR overlay problem");
+                }
+                c.error = Some(full);
             }
             self.set_status(SteamVrStatus {
                 state: SteamVrState::Connected,
@@ -424,9 +430,10 @@ struct Connected {
     fade: f32,
     /// Alpha last sent to SteamVR.
     sent_alpha: f32,
-    /// Creating or drawing the overlay failed; not retried until it is toggled or reconnected.
-    failed: bool,
-    /// Shown in the status while `failed`.
+    /// When to rebuild the overlays after a SteamVR overlay error; failures are retried
+    /// automatically instead of latching off until the app restarts.
+    retry_at: Option<Instant>,
+    /// Shown in the status while the overlay cannot be drawn.
     error: Option<String>,
 }
 
@@ -446,7 +453,7 @@ impl Connected {
             last_tick: None,
             fade: 0.0,
             sent_alpha: -1.0,
-            failed: false,
+            retry_at: None,
             error: None,
         }
     }
@@ -473,12 +480,17 @@ impl Connected {
         self.last_tick = Some(now);
         if !cfg.overlay {
             self.destroy_overlays();
-            self.failed = false;
+            self.retry_at = None;
             self.error = None;
             return Ok(());
         }
-        if self.failed {
-            return Ok(()); // reported once; retried after a reconnect or toggling it
+        if let Some(at) = self.retry_at {
+            if now < at {
+                return Ok(());
+            }
+            // The last attempt failed; start over with fresh overlays and a fresh image.
+            self.retry_at = None;
+            self.destroy_overlays();
         }
         let hs = match self.overlays {
             Some(hs) => hs,
@@ -491,7 +503,7 @@ impl Connected {
                             for &h in &hs[..i] {
                                 self.session.destroy_overlay(h);
                             }
-                            self.failed = true;
+                            self.retry_at = Some(now + OVERLAY_RETRY);
                             return Err(e);
                         }
                     }
@@ -530,9 +542,14 @@ impl Connected {
                             self.session.set_transform_relative(h, d, &m);
                         }
                         if self.shown_on.is_none() && self.last_pixels.is_some() {
-                            self.session.show(hs[self.front]);
+                            let _ = self.session.show(hs[self.front]);
                         }
                         self.shown_on = Some(d);
+                    } else if self.last_pixels.is_some() {
+                        // Keep-alive: the compositor can drop an overlay without telling us
+                        // (SteamVR dashboard, focus changes, a reset). Showing one that is
+                        // already up is a cheap no-op, so repeat it while attached.
+                        let _ = self.session.show(hs[self.front]);
                     }
                 }
                 None => {
@@ -561,7 +578,10 @@ impl Connected {
             let mut px = render::render(&view);
             // Only upload when the image really changed.
             if self.last_pixels.as_deref() != Some(&px[..]) {
-                self.upload(hs, &mut px, now)?;
+                if let Err(e) = self.upload(hs, &mut px, now) {
+                    self.retry_at = Some(now + OVERLAY_RETRY);
+                    return Err(e);
+                }
                 self.last_pixels = Some(px);
                 self.last_draw = Some(now);
             }
@@ -572,7 +592,8 @@ impl Connected {
     }
 
     /// Double-buffered upload: draw into the hidden overlay, show it above the current one, and
-    /// hide the current one a moment later.
+    /// hide the current one a moment later. The old image is only retired once the new one is
+    /// confirmed shown, so a failed `ShowOverlay` can never blank the card.
     fn upload(&mut self, hs: [OverlayHandle; 2], px: &mut [u8], now: Instant) -> Result<(), String> {
         let first = self.last_pixels.is_none();
         let target = if first { self.front } else { 1 - self.front };
@@ -581,27 +602,24 @@ impl Connected {
                 self.session.hide(hs[old]);
             }
         }
-        if let Err(e) = self
-            .session
-            .set_raw(hs[target], px, render::WIDTH, render::HEIGHT)
-        {
-            self.failed = true;
-            return Err(e);
-        }
+        self.session
+            .set_raw(hs[target], px, render::WIDTH, render::HEIGHT)?;
         if first {
             if self.shown_on.is_some() {
-                self.session.show(hs[target]);
+                self.session.show(hs[target])?;
             }
+            self.error = None;
             return Ok(());
         }
         let old = self.front;
         self.session.set_sort_order(hs[target], 11);
         self.session.set_sort_order(hs[old], 10);
         if self.shown_on.is_some() {
-            self.session.show(hs[target]);
+            self.session.show(hs[target])?;
             self.retire = Some((old, now + SWAP_OVERLAP));
         }
         self.front = target;
+        self.error = None;
         Ok(())
     }
 
