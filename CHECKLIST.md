@@ -62,6 +62,7 @@ Each line of the spec, where it is implemented, and how it is verified.
 - [x] OBS source at http://127.0.0.1:<port>/overlay, transparent: `core/overlay.rs`, `core/overlay.html`; it `overlay_serves_html_and_state`
 - [x] Keyboard accessible, visible focus, reduced motion, contrast, tabular numerals: `src/app.css`; e2e "keyboard navigation...", "respects reduced motion", "BPM text never shifts layout"; `theme.test.ts` ("theme contrast": every text colour at least 4.5:1 on every background, both themes)
 - [x] Settings search (filter rows, section keywords for settings behind a toggle, links to other pages, highlights, Ctrl+F / Esc): `src/lib/settings-search.ts` (+ unit tests), `SettingsView.svelte`; e2e "settings search filters rows, finds hidden settings and links to other pages"
+- [x] History: shift/ctrl-click multi-select, bulk export and bulk delete behind a second confirmation, still-recording sessions are kept: `HistoryView.svelte`; e2e "history multi-selects sessions with shift-click and exports or deletes the selection"
 - [x] Plain-language errors with fix, no stack traces: `core/error.rs` (`UserError`), `ErrorBanner.svelte`; e2e errors test
 
 ## Performance
@@ -114,6 +115,14 @@ Each line of the spec, where it is implemented, and how it is verified.
 - [x] README, docs/PARAMETERS.md, CHECKLIST.md updated
 - [x] Multi-colour zone bar restored (user request): `ZoneBand.svelte`, `--zone-*` tokens
 
+## SteamVR overlay and haptics (follow-up)
+- [x] SteamVR bound at runtime through its own `vrclient` (no SDK crate); probes as a background app and never launches SteamVR: `core/steamvr/ffi.rs`; test `reports_off_then_not_installed_and_shuts_down`; DECISIONS.md "SteamVR overlay and haptics"
+- [x] Heart-rate card drawn in Rust (512x256, distance-field digits), double-buffered so uploads never blank the card: `steamvr/render.rs`, `steamvr/mod.rs`; tests `every_shown_char_has_a_glyph`, `renders_normal_card`, `alerts_change_the_card_colour`, `digits_differ_and_fit`
+- [x] Wrist placement from settings: pose, size, opacity, tracked-device-relative transform: `steamvr/mod.rs` (`overlay_transform`); tests `placement_values`, `view_follows_snapshot_and_alert` **(HW)**
+- [x] Card fades when the wearer isn't looking at it: `steamvr/fade.rs`; tests `gaze_and_facing_angles`, `target_ramps_smoothly`, `easing_takes_the_set_time` **(HW)**
+- [x] "Lub-dub" haptic pulse per heartbeat on the controllers: `steamvr/mod.rs`, `ffi.rs` (`haptic_pulse`) **(HW)**
+- [x] Overlay heals itself: transient SteamVR errors rebuild the overlays 2 s later, a failed show never retires the visible image, a 1 s keep-alive re-shows it when the compositor dropped it; return codes read as plain language: `steamvr/mod.rs`, `steamvr/ffi.rs` (`overlay_error`)
+
 ## Needs real hardware on Windows
 1. Real straps and watches (Polar, Garmin, Coospo, Wahoo, Amazfit/Xiaomi, Galaxy Watch apps): scan, parse, battery, location, reconnect.
 2. Radio off / adapter missing / device held by another app messages from WinRT.
@@ -125,3 +134,6 @@ Each line of the spec, where it is implemented, and how it is verified.
 7. Pulsoid and HypeRate against the live services with real accounts (token page, BRO-plan
    token, a real HypeRate device ID and key); how HypeRate reports bad keys/IDs is undocumented.
 8. Windows Credential Manager storage (save, replace, remove a token; survives restart).
+9. SteamVR overlay in a live headset session: card readable at the configured pose, gaze fade and
+   heartbeat haptics behave, and it comes back by itself after SteamVR hiccups (dashboard opening,
+   a compositor reset) without restarting the app.

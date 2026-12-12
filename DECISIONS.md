@@ -321,6 +321,14 @@ linked from <https://developers.hyperate.io/>, whose live demo uses the same pro
 * **Haptics use the legacy `TriggerHapticPulse`** (pulses of up to 4 ms, one per 5 ms, played as
   a 90 ms + 70 ms "lub-dub"). The SteamVR Input alternative needs an action manifest and default
   bindings per controller type.
+* **The overlay heals itself.** SteamVR can drop an overlay without saying why: a transient error
+  code from `SetOverlayRaw`/`ShowOverlay`, the dashboard taking focus, a compositor reset. A
+  failed create, upload or show therefore schedules a full rebuild 2 s later instead of latching
+  off until the app restarts; the double buffer retires the old image only after `ShowOverlay`
+  succeeds, so a failed show can never blank the card; and while attached, the front overlay is
+  re-shown every second (a no-op when it is already up), so a compositor-side hide recovers on
+  its own. Return codes reach Settings as plain language ("SteamVR had a temporary problem
+  (code N)"), and each distinct error is logged once.
 
 ## Stack deviations
 
