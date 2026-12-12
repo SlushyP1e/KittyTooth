@@ -19,6 +19,13 @@ tracing = "0.1"
 async-trait = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
+[profile.dev]
+# Line tables only: stack traces keep file:line, but debug artifacts (and the
+# incremental cache) stay a fraction of the full-debuginfo default, which let
+# target/debug grow past 10 GB on small SSDs.
+debug = 1
+incremental = true
+
 [profile.release]
 codegen-units = 1
 lto = true
