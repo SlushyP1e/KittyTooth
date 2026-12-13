@@ -95,3 +95,10 @@ page instead of installing). A release with no `latest.json` at all makes the up
 
 Copies older than the first release with a real public key (1.2.0 and earlier have no updater
 at all) need one manual download; from then on they update in the app.
+
+## After releasing
+
+If you ran local builds while preparing the release, reclaim the disk: `cargo clean` removes
+`target/` (a release build alone adds several GB), and the `test-builds/`, `out/` and `build/`
+folders of local installers can be deleted too. See README → Development → "Reclaiming disk
+space".

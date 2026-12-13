@@ -396,6 +396,15 @@ Releases and the one-time update signing setup: [docs/RELEASING.md](docs/RELEASI
 Architecture and milestones: [PLAN.md](PLAN.md). Design decisions: [DECISIONS.md](DECISIONS.md).
 Requirement coverage: [CHECKLIST.md](CHECKLIST.md).
 
+### Reclaiming disk space
+
+Tauri builds are big: dev, test and release cycles grew `target/` to about 8 GB on one
+machine. The profiles in `Cargo.toml` already trim debug info to keep it smaller, but when
+you're done working in the repo — after a release, or before archiving it — delete
+`target/` (or run `cargo clean`) plus the local `test-builds/`, `out/` and `build/`
+folders of stale installers and test builds. CI and the next build regenerate what they
+need; the only cost is recompiling from scratch, so leave the cache alone while iterating.
+
 ## License
 
 [MIT](LICENSE)
