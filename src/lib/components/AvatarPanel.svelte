@@ -62,7 +62,7 @@
   <Toggle
     id="avatar-filter"
     label="Only send what the avatar has"
-    hint="Skips parameters your current avatar doesn't use. Until the avatar is read, everything is sent."
+    hint="Skips parameters your current avatar doesn't use or declares with a different OSC type. Until the avatar is read, everything is sent."
     checked={app.config.osc.avatar_filter}
     onchange={(v) => app.updateConfig((c) => (c.osc.avatar_filter = v))}
   />

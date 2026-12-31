@@ -290,6 +290,9 @@ impl Worker {
 
             let view = view_of(&self.snapshot.borrow());
             if let Err(msg) = c.sync_overlay(&cfg, view) {
+                // Every overlay failure triggers a fresh-overlay retry, including errors from
+                // setters that used to be ignored.
+                c.retry_at = Some(Instant::now() + OVERLAY_RETRY);
                 // Retries keep failing with the same message; log each distinct one once.
                 let full = format!("The overlay could not be shown: {msg}");
                 if c.error.as_deref() != Some(&full) {
@@ -508,9 +511,9 @@ impl Connected {
                         }
                     }
                 }
-                self.session.set_sort_order(hs[0], 11);
-                self.session.set_sort_order(hs[1], 10);
                 self.overlays = Some(hs);
+                self.session.set_sort_order(hs[0], 11)?;
+                self.session.set_sort_order(hs[1], 10)?;
                 hs
             }
         };
@@ -522,7 +525,7 @@ impl Connected {
         let changed = self.applied.as_ref() != Some(&want);
         if changed {
             for h in hs {
-                self.session.set_width(h, overlay_width(&cfg.attach, &cfg.size));
+                self.session.set_width(h, overlay_width(&cfg.attach, &cfg.size))?;
             }
             self.applied = Some(want);
         }
@@ -539,17 +542,17 @@ impl Connected {
                     if changed || self.shown_on != Some(d) {
                         let m = overlay_transform(cfg);
                         for h in hs {
-                            self.session.set_transform_relative(h, d, &m);
+                            self.session.set_transform_relative(h, d, &m)?;
                         }
                         if self.shown_on.is_none() && self.last_pixels.is_some() {
-                            let _ = self.session.show(hs[self.front]);
+                            self.session.show(hs[self.front])?;
                         }
                         self.shown_on = Some(d);
                     } else if self.last_pixels.is_some() {
                         // Keep-alive: the compositor can drop an overlay without telling us
                         // (SteamVR dashboard, focus changes, a reset). Showing one that is
                         // already up is a cheap no-op, so repeat it while attached.
-                        let _ = self.session.show(hs[self.front]);
+                        self.session.show(hs[self.front])?;
                     }
                 }
                 None => {
@@ -587,7 +590,7 @@ impl Connected {
             }
         }
 
-        self.apply_fade(cfg, view, hs, dt);
+        self.apply_fade(cfg, view, hs, dt)?;
         Ok(())
     }
 
@@ -612,8 +615,8 @@ impl Connected {
             return Ok(());
         }
         let old = self.front;
-        self.session.set_sort_order(hs[target], 11);
-        self.session.set_sort_order(hs[old], 10);
+        self.session.set_sort_order(hs[target], 11)?;
+        self.session.set_sort_order(hs[old], 10)?;
         if self.shown_on.is_some() {
             self.session.show(hs[target])?;
             self.retire = Some((old, now + SWAP_OVERLAP));
@@ -624,7 +627,13 @@ impl Connected {
     }
 
     /// Eases the gaze fade and sends the alpha (user opacity x fade) when it changed.
-    fn apply_fade(&mut self, cfg: &SteamVrConfig, view: View, hs: [OverlayHandle; 2], dt: f32) {
+    fn apply_fade(
+        &mut self,
+        cfg: &SteamVrConfig,
+        view: View,
+        hs: [OverlayHandle; 2],
+        dt: f32,
+    ) -> Result<(), String> {
         let target = match self.shown_on {
             // Alerts always show; the HUD is always in view.
             Some(d) if cfg.fade && cfg.attach != "hud" && view.alert.is_none() => {
@@ -645,10 +654,11 @@ impl Connected {
         let alpha = cfg.opacity as f32 / 100.0 * self.fade;
         if (alpha - self.sent_alpha).abs() > 0.004 || (alpha == 0.0) != (self.sent_alpha == 0.0) {
             for h in hs {
-                self.session.set_alpha(h, alpha);
+                self.session.set_alpha(h, alpha)?;
             }
             self.sent_alpha = alpha;
         }
+        Ok(())
     }
 
     /// Plays [`HEARTBEAT`] on the chosen controller(s). Blocks this thread for ~0.3 s.

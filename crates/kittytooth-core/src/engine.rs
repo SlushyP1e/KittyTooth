@@ -17,7 +17,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use crate::alerts::{AlertAction, AlertKind, AlertMonitor, AlertStatus};
 use crate::beat::{BeatScheduler, BeatSource};
 use crate::config::ValueKind;
-use crate::config::{Config, ConfigStore, DisconnectBehavior, RememberedDevice};
+use crate::config::{Config, ConfigStore, DisconnectBehavior, OscTarget, RememberedDevice};
 use crate::error::{KtError, KtResult, UserError};
 use crate::history::{self, RecordOp, Recorder, SessionMeta, SessionStore, WriterMsg};
 use crate::hrm::SensorContact;
@@ -702,6 +702,8 @@ struct Engine {
     /// The current avatar's parameters (only set when VRChat listed some).
     avatar: Option<AvatarInfo>,
     avatar_gen: u64,
+    /// Output is paused while VRChat is read after an avatar switch.
+    avatar_shield: bool,
     avatar_tx: mpsc::Sender<(u64, KtResult<AvatarInfo>)>,
     avatar_rx: mpsc::Receiver<(u64, KtResult<AvatarInfo>)>,
     /// VRChat's data folder, for reading per-avatar OSC configs (when found).
@@ -800,6 +802,7 @@ impl Engine {
             test_alert_until: None,
             avatar: None,
             avatar_gen: 0,
+            avatar_shield: false,
             avatar_tx,
             avatar_rx,
             avatar_dir: None,
@@ -1961,6 +1964,9 @@ impl Engine {
     /// Offers current values to every sender and flushes.
     /// `force`: resend everything. `keepalive`: refresh values older than the keepalive.
     fn emit_osc(&mut self, now: Instant, force: bool, keepalive: bool) {
+        if self.avatar_shield {
+            return;
+        }
         self.update_validity(now);
         let metrics = self.metrics(now);
         self.update_triggers(&metrics);
@@ -2025,15 +2031,22 @@ impl Engine {
 
     /// VRChat switched avatars (reported over OSCQuery or its output log).
     fn on_avatar_change(&mut self, id: Option<String>, name: Option<String>) {
-        tracing::info!(?id, ?name, "avatar changed; resending all parameters");
-        // Until the new avatar is read, send everything (VRChat ignores unknown names).
+        tracing::info!(
+            ?id,
+            ?name,
+            "avatar changed; shielding output until the new avatar is read"
+        );
         self.avatar = None;
         for s in &mut self.senders {
+            s.clear_pending();
             s.invalidate();
         }
         self.disconnect_sent = false;
-        self.emit_osc(Instant::now(), true, false);
-        self.refresh_avatar(id, name, AVATAR_CHANGE_DELAY);
+        self.avatar_shield = self.refresh_avatar(id, name, AVATAR_CHANGE_DELAY);
+        if !self.avatar_shield {
+            // Without a readable avatar source, preserve the previous send-everything behavior.
+            self.emit_osc(Instant::now(), true, false);
+        }
     }
 
     fn on_vrchat_event(&mut self, e: VrchatEvent) {
@@ -2058,11 +2071,11 @@ impl Engine {
     /// Reads an avatar's parameters, retrying while VRChat finishes loading it. A known id or
     /// log-reported name is looked up in VRChat's per-avatar OSC configs first (they list exactly
     /// what VRChat accepts); OSCQuery remains the fallback for avatars without a config.
-    fn refresh_avatar(&mut self, id: Option<String>, name: Option<String>, delay: Duration) {
+    fn refresh_avatar(&mut self, id: Option<String>, name: Option<String>, delay: Duration) -> bool {
         let query = self.snap.vrchat.as_ref().map(|v| v.query);
         let dir = self.avatar_dir.clone();
         if query.is_none() && dir.is_none() {
-            return;
+            return false;
         }
         self.avatar_gen += 1;
         let gen = self.avatar_gen;
@@ -2112,12 +2125,14 @@ impl Engine {
             let message = error.unwrap_or_else(|| "avatar not found".into());
             let _ = tx.send((gen, Err(KtError::Parse(message)))).await;
         });
+        true
     }
 
     fn on_avatar(&mut self, (gen, res): (u64, KtResult<AvatarInfo>)) {
         if gen != self.avatar_gen {
             return;
         }
+        self.avatar_shield = false;
         // VRChat always lists its built-in parameters, so an empty list means "not known yet",
         // never "this avatar has nothing": then everything is sent, as before.
         let summary = match res {
@@ -2164,6 +2179,7 @@ impl Engine {
 
     fn clear_avatar(&mut self) {
         self.avatar_gen += 1;
+        self.avatar_shield = false;
         self.avatar = None;
         if self.snap.avatar.take().is_some() {
             self.dirty = true;
@@ -2181,7 +2197,10 @@ impl Engine {
             .iter()
             .map(|s| {
                 let filtering = filter_on && s.vrchat && avatar.is_some();
-                let mut all = presets::messages_with_avatar(&s.target, &metrics, avatar.map(|a| &a.params));
+                let effective_target =
+                    target_with_avatar_profile(&s.target, avatar.map(|a| &a.params), s.vrchat);
+                let mut all =
+                    presets::messages_with_avatar(&effective_target, &metrics, avatar.map(|a| &a.params));
                 all.extend_from_slice(&trig);
                 let params = all
                     .into_iter()
@@ -2190,9 +2209,11 @@ impl Engine {
                         let on_avatar = avatar
                             .filter(|_| avatar_param)
                             .map(|a| a.params.contains_key(&p.address));
+                        let avatar_kind = avatar.and_then(|a| a.params.get(&p.address).copied());
+                        let type_matches = avatar_kind.is_some_and(|kind| avatar_kind_matches(kind, p.value));
                         PreviewParam {
-                            avatar_kind: avatar.and_then(|a| a.params.get(&p.address).copied()),
-                            sent: !(filtering && on_avatar == Some(false)),
+                            avatar_kind,
+                            sent: !(filtering && avatar_param && !type_matches),
                             on_avatar,
                             address: p.address,
                             value: p.value,
@@ -2278,6 +2299,9 @@ impl Engine {
     }
 
     fn chatbox(&mut self, now: Instant) {
+        if self.avatar_shield {
+            return;
+        }
         // While a real alert is showing (and alerts go to the chatbox), its text replaces the
         // normal template so the regular message does not overwrite the warning.
         let alert_template = self
@@ -2672,9 +2696,36 @@ impl Engine {
     }
 }
 
+fn avatar_kind_matches(avatar_kind: ValueKind, value: OscValue) -> bool {
+    matches!(
+        (avatar_kind, value),
+        (ValueKind::Int, OscValue::Int(_))
+            | (ValueKind::Float, OscValue::Float(_))
+            | (ValueKind::Bool, OscValue::Bool(_))
+    )
+}
+
 /// Everything a target gets: its preset plus the triggers, minus parameters the avatar doesn't
-/// have when the target sends to the VRChat found via OSCQuery and the avatar is known.
-/// Addresses outside `/avatar/parameters/` are never filtered.
+/// have or declares with a different OSC type when the target sends to the VRChat found via
+/// OSCQuery and the avatar is known. Addresses outside `/avatar/parameters/` are never filtered.
+/// Uses an unambiguous avatar profile for VRChat targets, while retaining the configured
+/// preset for other targets and for mixed or unknown avatar profiles.
+fn target_with_avatar_profile(
+    target: &OscTarget,
+    avatar: Option<&BTreeMap<String, ValueKind>>,
+    vrchat: bool,
+) -> OscTarget {
+    let mut effective = target.clone();
+    if vrchat {
+        if let Some(params) = avatar {
+            if let Some(profile) = presets::avatar_profile(params) {
+                effective.preset = profile;
+            }
+        }
+    }
+    effective
+}
+
 fn target_messages(
     s: &TargetSender,
     m: &Metrics,
@@ -2682,12 +2733,18 @@ fn target_messages(
     avatar: Option<&BTreeMap<String, ValueKind>>,
     filter_on: bool,
 ) -> Vec<ParamMsg> {
-    let mut msgs = presets::messages_with_avatar(&s.target, m, avatar);
+    let effective_target = target_with_avatar_profile(&s.target, avatar, s.vrchat);
+    let mut msgs = presets::messages_with_avatar(&effective_target, m, avatar);
     msgs.extend_from_slice(trig);
     if filter_on && s.vrchat {
         if let Some(params) = avatar {
             msgs.retain(|p| {
-                !p.address.starts_with(crate::osc::AVATAR_PREFIX) || params.contains_key(&p.address)
+                if !p.address.starts_with(crate::osc::AVATAR_PREFIX) {
+                    return true;
+                }
+                params
+                    .get(&p.address)
+                    .is_some_and(|&kind| avatar_kind_matches(kind, p.value))
             });
         }
     }
@@ -2778,5 +2835,48 @@ mod tests {
         assert_eq!(sweep_bpm(Duration::ZERO), 60.0);
         assert_eq!(sweep_bpm(SWEEP_LEN / 2), 180.0);
         assert_eq!(sweep_bpm(SWEEP_LEN), 60.0);
+    }
+
+    #[test]
+    fn vrchat_target_auto_selects_clear_avatar_profile() {
+        let mut sender = TargetSender::new(
+            crate::config::OscTarget {
+                preset: crate::config::Preset::KittyTooth,
+                ..Default::default()
+            },
+            None,
+            20,
+        );
+        sender.vrchat = true;
+        let mut avatar = BTreeMap::new();
+        avatar.insert("/avatar/parameters/floatHR".into(), ValueKind::Float);
+        avatar.insert("/avatar/parameters/HRActivity".into(), ValueKind::Int);
+        let m = Metrics {
+            connected: true,
+            hr: 120,
+            ..Default::default()
+        };
+        let msgs = target_messages(&sender, &m, &[], Some(&avatar), true);
+        assert!(msgs.iter().any(|p| p.address == "/avatar/parameters/floatHR"));
+        assert!(!msgs
+            .iter()
+            .any(|p| p.address == "/avatar/parameters/KittyTooth/HR"));
+    }
+
+    #[test]
+    fn avatar_filter_skips_type_mismatches() {
+        let mut sender = TargetSender::new(crate::config::OscTarget::default(), None, 20);
+        sender.vrchat = true;
+        let mut avatar = BTreeMap::new();
+        avatar.insert("/avatar/parameters/KittyTooth/HR".into(), ValueKind::Float);
+        let m = Metrics {
+            connected: true,
+            hr: 120,
+            ..Default::default()
+        };
+        let msgs = target_messages(&sender, &m, &[], Some(&avatar), true);
+        assert!(!msgs
+            .iter()
+            .any(|p| p.address == "/avatar/parameters/KittyTooth/HR"));
     }
 }

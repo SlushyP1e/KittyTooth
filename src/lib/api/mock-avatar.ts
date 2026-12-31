@@ -140,14 +140,17 @@ export function triggerMessages(triggers: Trigger[], states: boolean[]): Msg[] {
 export function previewParams(msgs: Msg[], avatar: AvatarParam[] | null, vrchat: boolean, filtering: boolean): PreviewParam[] {
   const kinds = new Map(avatar?.map((p) => [p.address, p.kind]));
   return msgs.map(([address, value, role]) => {
-    const onAvatar = avatar && vrchat && address.startsWith(P) ? kinds.has(address) : null;
+    const avatarParameter = vrchat && address.startsWith(P);
+    const onAvatar = avatar && avatarParameter ? kinds.has(address) : null;
+    const avatarKind = kinds.get(address) ?? null;
+    const typeMatches = avatarKind !== null && value.type === avatarKind;
     return {
       address,
       value,
       role,
       on_avatar: onAvatar,
-      avatar_kind: kinds.get(address) ?? null,
-      sent: !(filtering && onAvatar === false),
+      avatar_kind: avatarKind,
+      sent: !(filtering && avatarParameter && !typeMatches),
     };
   });
 }

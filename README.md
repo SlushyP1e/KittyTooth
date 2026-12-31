@@ -198,10 +198,11 @@ and drive the animation locally rather than relying on the 100 ms `BeatPulse`.
 * Default target: VRChat on `127.0.0.1:9000`. Change the host and port (or add more targets)
   on the **OSC** page; with *Use VRChat's port from OSCQuery* on, KittyTooth follows VRChat's
   port automatically.
-* Only parameters your current avatar has are sent to VRChat, once KittyTooth has read the
-  avatar from VRChat's OSC config or OSCQuery (until then, or if it can't, everything is sent).
-  Switching avatars is noticed live from `/avatar/change` and VRChat's log, then everything is
-  re-sent for the new avatar.
+* Only parameters your current avatar has, with matching OSC types, are sent to VRChat once
+  KittyTooth has read the avatar from VRChat's OSC config or OSCQuery. Switching avatars pauses
+  output while the new avatar is read; if the read fails or no avatar source is available,
+  everything is sent as before. For VRChat targets, an unambiguous avatar profile automatically
+  selects the matching preset, while mixed or unclear profiles keep the manual preset.
 * A value is sent when it changes, plus a 1 s keepalive so VRChat picks it up after an avatar
   change or a late OSC enable. Never more than 20 messages per second per target; beats go
   first when the budget is tight.

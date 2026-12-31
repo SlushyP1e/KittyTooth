@@ -44,6 +44,14 @@ fn overlay_error(rc: i32) -> String {
     }
 }
 
+fn overlay_result(rc: i32) -> Result<(), String> {
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(overlay_error(rc))
+    }
+}
+
 const CLIENT_CORE_VERSION: &CStr = c"IVRClientCore_003";
 const SYSTEM_VERSION: &CStr = c"IVRSystem_026";
 const OVERLAY_VERSION: &CStr = c"IVROverlay_028";
@@ -483,24 +491,33 @@ impl Session {
         unsafe { (self.ovl().destroy_overlay)(h) };
     }
 
-    pub fn set_alpha(&self, h: OverlayHandle, alpha: f32) {
+    pub fn set_alpha(&self, h: OverlayHandle, alpha: f32) -> Result<(), String> {
         // SAFETY: valid table.
-        unsafe { (self.ovl().set_overlay_alpha)(h, alpha) };
+        let rc = unsafe { (self.ovl().set_overlay_alpha)(h, alpha) };
+        overlay_result(rc)
     }
 
-    pub fn set_sort_order(&self, h: OverlayHandle, order: u32) {
+    pub fn set_sort_order(&self, h: OverlayHandle, order: u32) -> Result<(), String> {
         // SAFETY: valid table.
-        unsafe { (self.ovl().set_overlay_sort_order)(h, order) };
+        let rc = unsafe { (self.ovl().set_overlay_sort_order)(h, order) };
+        overlay_result(rc)
     }
 
-    pub fn set_width(&self, h: OverlayHandle, meters: f32) {
+    pub fn set_width(&self, h: OverlayHandle, meters: f32) -> Result<(), String> {
         // SAFETY: valid table.
-        unsafe { (self.ovl().set_overlay_width_in_meters)(h, meters) };
+        let rc = unsafe { (self.ovl().set_overlay_width_in_meters)(h, meters) };
+        overlay_result(rc)
     }
 
-    pub fn set_transform_relative(&self, h: OverlayHandle, device: TrackedDeviceIndex, m: &Matrix34) {
+    pub fn set_transform_relative(
+        &self,
+        h: OverlayHandle,
+        device: TrackedDeviceIndex,
+        m: &Matrix34,
+    ) -> Result<(), String> {
         // SAFETY: valid table; SteamVR copies the matrix.
-        unsafe { (self.ovl().set_overlay_transform_tracked_device_relative)(h, device, m) };
+        let rc = unsafe { (self.ovl().set_overlay_transform_tracked_device_relative)(h, device, m) };
+        overlay_result(rc)
     }
 
     pub fn show(&self, h: OverlayHandle) -> Result<(), String> {
@@ -543,6 +560,12 @@ mod tests {
         let temp = overlay_error(23);
         assert!(temp.contains("temporary problem"), "{temp}");
         assert!(temp.contains("23"), "{temp}");
+    }
+
+    #[test]
+    fn overlay_calls_return_errors() {
+        assert!(overlay_result(0).is_ok());
+        assert!(overlay_result(23).is_err());
     }
 
     fn json_path(p: &Path) -> String {

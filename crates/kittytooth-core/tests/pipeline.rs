@@ -820,7 +820,7 @@ async fn test_sweep_works_without_sensor() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn avatar_change_via_oscquery_resends_everything() {
+async fn avatar_change_via_oscquery_resends_after_read() {
     let l = Listener::new().await;
     let mut cfg = base_config(vec![target("t", l.port, Preset::KittyTooth)]);
     cfg.osc.oscquery = true;
@@ -844,12 +844,10 @@ async fn avatar_change_via_oscquery_resends_everything() {
         .await
         .unwrap();
     assert!(
-        l.wait_for(Duration::from_millis(1500), |l| l
-            .values(&format!("{KT}Zone"))
-            .len()
+        l.wait_for(Duration::from_secs(10), |l| l.values(&format!("{KT}Zone")).len()
             > before)
             .await,
-        "unchanged params resent immediately on avatar change"
+        "unchanged params resume after the avatar read"
     );
     h.shutdown().await;
 }
@@ -1088,6 +1086,30 @@ async fn until_snap(h: &EngineHandle, timeout: Duration, f: impl Fn(&engine::Sna
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     false
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn avatar_change_shield_pauses_output_until_read() {
+    let l = Listener::new().await;
+    let vrc = FakeVrchat::new(avatar_tree("avtr_one", &[("KittyTooth/HR", "i")])).await;
+    let h = vrchat_engine(vrchat_config(), steady(100, 70, 857.0, 1000), l.port, vrc.addr);
+    assert!(
+        l.wait_for(Duration::from_secs(3), |l| l.last(&format!("{KT}HR"))
+            == Some(OscType::Int(70)))
+            .await
+    );
+    let before = l.len();
+    let osc_port = h.snapshot().oscquery.osc_port.unwrap();
+    let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let pkt = rosc::encoder::encode(&OscPacket::Message(rosc::OscMessage {
+        addr: "/avatar/change".into(),
+        args: vec![OscType::String("avtr_two".into())],
+    }))
+    .unwrap();
+    sock.send_to(&pkt, ("127.0.0.1", osc_port)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(l.len(), before, "avatar-change shield pauses output");
+    h.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

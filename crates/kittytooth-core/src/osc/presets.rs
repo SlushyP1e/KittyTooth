@@ -101,6 +101,47 @@ pub fn messages(target: &OscTarget, m: &Metrics) -> Vec<ParamMsg> {
     messages_with_avatar(target, m, None)
 }
 
+/// Detects an avatar's profile only when its parameters contain an unambiguous profile
+/// signature. Shared parameters such as `HR` and `isHRConnected` do not identify a profile.
+pub fn avatar_profile(params: &BTreeMap<String, ValueKind>) -> Option<Preset> {
+    let kittytooth = params
+        .keys()
+        .any(|p| p.starts_with("/avatar/parameters/KittyTooth/"));
+    let vrcosc = params
+        .keys()
+        .any(|p| p.starts_with("/avatar/parameters/VRCOSC/Heartrate/"));
+    let hrtovrchat = params.keys().any(|p| {
+        matches!(
+            p.as_str(),
+            "/avatar/parameters/onesHR"
+                | "/avatar/parameters/tensHR"
+                | "/avatar/parameters/hundredsHR"
+                | "/avatar/parameters/HRPercent"
+                | "/avatar/parameters/FullHRPercent"
+                | "/avatar/parameters/isHRActive"
+        )
+    });
+    let iron_heart = params.keys().any(|p| {
+        matches!(
+            p.as_str(),
+            "/avatar/parameters/isHRReconnecting"
+                | "/avatar/parameters/floatHR"
+                | "/avatar/parameters/HRTwitchUp"
+                | "/avatar/parameters/HRTwitchDown"
+                | "/avatar/parameters/HRActivity"
+                | "/avatar/parameters/HRBattery"
+                | "/avatar/parameters/HRBatteryFloat"
+        )
+    });
+    match (kittytooth, vrcosc, hrtovrchat, iron_heart) {
+        (true, false, false, false) => Some(Preset::KittyTooth),
+        (false, true, false, false) => Some(Preset::Vrcosc),
+        (false, false, true, false) => Some(Preset::HrToVrchat),
+        (false, false, false, true) => Some(Preset::IronHeart),
+        _ => None,
+    }
+}
+
 /// Builds every message for `target`'s preset from `m`, expanding any custom glob/regex
 /// patterns against `avatar` parameters whose type matches the mapping's `kind`.
 pub fn messages_with_avatar(
@@ -651,6 +692,21 @@ mod tests {
             flags(Preset::Vrcosc),
             vec![f("VRCOSC/Heartrate/Connected"), f("VRCOSC/Heartrate/Enabled")]
         );
+    }
+
+    #[test]
+    fn detects_iron_heart_profile() {
+        let mut avatar = BTreeMap::new();
+        avatar.insert("/avatar/parameters/floatHR".into(), ValueKind::Float);
+        assert_eq!(avatar_profile(&avatar), Some(Preset::IronHeart));
+    }
+
+    #[test]
+    fn mixed_profiles_stay_ambiguous() {
+        let mut avatar = BTreeMap::new();
+        avatar.insert("/avatar/parameters/floatHR".into(), ValueKind::Float);
+        avatar.insert("/avatar/parameters/onesHR".into(), ValueKind::Int);
+        assert_eq!(avatar_profile(&avatar), None);
     }
 
     #[test]

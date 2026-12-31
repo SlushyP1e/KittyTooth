@@ -362,11 +362,14 @@ linked from <https://developers.hyperate.io/>, whose live demo uses the same pro
 * **Changing presets applies immediately.** A preset is part of `OscTarget`; changing it flows
   through the normal config save, rebuilds the senders and force-emits the new preset's
   parameters without restarting the app.
-* **Fail open.** Filtering only happens with a successfully read, non-empty list. VRChat always
-  lists its built-in parameters (`VRMode`, `AFK`, ...), so an empty list means "not known", never
-  "this avatar has nothing". Until then, on errors, and right after an avatar change, everything
-  is sent as before; VRChat ignores parameters an avatar doesn't have, so over-sending is
-  harmless, while wrongly filtering would silently break avatars.
+* **Automatic profile selection.** For VRChat targets, an avatar with an unambiguous profile
+  signature selects that preset; mixed or unknown profiles retain the configured preset.
+* **Avatar-change shield and fail open.** While an avatar switch is being read, output is paused;
+  if the read fails or no avatar source is available, everything is sent as before. Filtering only
+  happens with a successfully read, non-empty list. VRChat always lists its built-in parameters
+  (`VRMode`, `AFK`, ...), so an empty list means "not known", never "this avatar has nothing".
+  VRChat ignores parameters an avatar doesn't have, so over-sending is harmless, while wrongly
+  filtering would silently break avatars.
 * **Which targets.** Only targets whose destination is the VRChat found via OSCQuery (*Use
   VRChat's port from OSCQuery* on, and the host is that VRChat). Other OSC apps get everything.
   Addresses outside `/avatar/parameters/` are never filtered.
