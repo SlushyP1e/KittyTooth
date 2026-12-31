@@ -37,11 +37,21 @@ export class HistoryBuffer {
   }
 
   set(points: HistoryPoint[]): void {
+    const sorted = [...points].sort((a, b) => a.t_ms - b.t_ms);
+    const first = Math.max(0, sorted.length - this.cap);
     this.t.length = 0;
     this.v.length = 0;
-    const sorted = [...points].sort((a, b) => a.t_ms - b.t_ms);
-    // Trim first: pushing past the cap would shift the whole array once per extra point.
-    for (const p of sorted.slice(-this.cap)) this.push(p);
+    for (let i = first; i < sorted.length; i++) {
+      const p = sorted[i];
+      const last = this.t.length ? this.t[this.t.length - 1] : -Infinity;
+      if (p.t_ms < last) continue;
+      if (p.t_ms === last) {
+        this.v[this.v.length - 1] = p.bpm;
+      } else {
+        this.t.push(p.t_ms);
+        this.v.push(p.bpm);
+      }
+    }
     this.version++;
   }
 

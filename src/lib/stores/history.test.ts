@@ -57,4 +57,11 @@ describe("HistoryBuffer", () => {
     h.clear();
     expect(h.length).toBe(0);
   });
+
+  it("set() updates the reactive version once", () => {
+    const h = new HistoryBuffer();
+    const before = h.version;
+    h.set([p(1, 1), p(2, 2)]);
+    expect(h.version).toBe(before + 1);
+  });
 });

@@ -331,6 +331,9 @@ impl OscLog {
     pub fn push(&mut self, mut e: OscLogEntry) {
         e.seq = self.next_seq;
         self.next_seq += 1;
+        if self.cap == 0 {
+            return;
+        }
         if self.entries.len() == self.cap {
             self.entries.pop_front();
         }
@@ -544,6 +547,21 @@ mod tests {
             panic!()
         };
         assert_eq!(m.args[2], rosc::OscType::Bool(true));
+    }
+
+    #[test]
+    fn zero_capacity_log_stays_empty() {
+        let mut l = OscLog::new(0);
+        l.push(OscLogEntry {
+            seq: 0,
+            t_ms: 0,
+            target: "t".into(),
+            address: "/a".into(),
+            value: "1".into(),
+            kind: "int".into(),
+            test: false,
+        });
+        assert_eq!(l.len(), 0);
     }
 
     #[test]
